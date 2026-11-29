@@ -27,60 +27,90 @@ anyhow = "1.0.104"
 base64 = "0.22.1"
 bytes = "1.12.1"
 crossbeam-channel = "0.5.17"
+# Standard folders until the Android paths arrive over JNI (task 03). dirs-sys knows
+# Android: its lookups return nothing there, and every caller already takes that.
 directories = "6.0.0"
-discord-rich-presence = "1.1.0"
-eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
+# The desktop UI toolkit. Still in the Android graph for the few shared types it
+# supplies (model, art, bidi, cache, images): the Slint port (tasks 08-11) replaces
+# those touchpoints and then egui leaves this graph too. Everything desktop-system —
+# windows, webviews, tray, Discord, AirPlay, video — is target-gated out below.
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
-egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
-env_logger = { version = "0.11.11", default-features = false, features = ["humantime"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+# The time zone as the OS reports it. Reads /etc/localtime on unix, so it compiles on
+# Android, finds nothing there, and the caller falls back to UTC until the real locale
+# comes over JNI (plan 04, locale.rs).
 localzone = "0.3.1"
 log = "0.4.34"
-memmap2 = "0.9.11"
-raw-window-handle = "0.6"
-reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
+# TLS is per target (the two target sections below): the desktop uses the system stack,
+# Android builds on rustls with ring. `system-proxy` stays off everywhere: the proxy is
+# the app's own (proxy.rs), and Android has no system proxy to read anyway (task 07).
+reqwest = { version = "0.12", default-features = false, features = ["gzip", "json", "socks"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3"] }
-rquickjs = "0.14.0"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
-skrifa = "0.44.0"
-# Music videos: YouTube's H.264, decoded on the CPU. Built from source; faster with nasm installed.
-openh264 = "0.8"
 sha1 = "0.10.7"
 sha2 = "0.10.9"
 hmac = "0.12.1"
 serde_json = "1.0.151"
-souvlaki = "0.8.3"
-tao = "0.37.1"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
-wry = "0.57.0"
-rfd = "0.17.2"
-tray-icon = "0.26.1"
 url = "2.5.8"
-# The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
-tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
 mp4ameta = "0.13.0"
 md-5 = "0.10"
-unicode-normalization = "0.1.26"
 symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "aac"] }
 mpeg2ts-reader = "0.18.2"
 rusty-opus = "1.0.2"
 unicode-bidi = "0.3"
-# Cutting the tray menu's song line between letters a reader sees as one (tray.rs).
-unicode-segmentation = "1.13.3"
-# System-wide media shortcuts (hotkeys.rs).
-global-hotkey = "0.9"
 # The interface in the listener's language, from locales/, built in (i18n.rs).
 fluent-templates = "0.15.1"
 # The system's languages, for the default one.
 sys-locale = "0.3.2"
+
+# Desktop-only dependencies. Every module that uses one is behind
+# cfg(not(target_os = "android")) in lib.rs, so none of this may enter the Android
+# graph (task 02); `cargo tree -e features --target aarch64-linux-android` checks it.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# Desktop windows (main.rs, ui/) and their image loaders.
+eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
+egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
+env_logger = { version = "0.11.11", default-features = false, features = ["humantime"] }
+raw-window-handle = "0.6"
+# The desktop TLS stack (SChannel, Secure Transport, OpenSSL). Android takes rustls
+# with ring instead, in the target section below.
+reqwest = { version = "0.12", default-features = false, features = ["default-tls"] }
+# Music videos: YouTube's H.264, decoded on the CPU. Built from source; faster with nasm installed.
+openh264 = "0.8"
+# Sign-in windows (login.rs).
+tao = "0.37.1"
+wry = "0.57.0"
+# The download folder picker (downloads.rs). Android picks folders through SAF (task 24).
+rfd = "0.17.2"
+# The tray (tray.rs) and the system's media controls (media.rs, vendored for #144).
+souvlaki = "0.8.3"
+tray-icon = "0.26.1"
+# System-wide media shortcuts (hotkeys.rs).
+global-hotkey = "0.9"
+# The opt-in renderer: Vulkan, Metal on macOS (renderer.rs), and the animated
+# background (shader.rs) drawn through it.
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
+# Stream Deck remote (remote.rs) and Jam's relay connection (jam.rs).
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
+# Desktop theme fonts (theme.rs).
+skrifa = "0.44.0"
+memmap2 = "0.9.11"
+# Cutting the tray menu's song line between letters a reader sees as one (tray.rs).
+unicode-segmentation = "1.13.3"
+# Search normalization of typed-lookalike letters (canvas.rs, ui/find.rs, transfer).
+unicode-normalization = "0.1.26"
 # Node.js for yt-dlp, fetched when a song first needs it (node.rs): the binary out of
-# nodejs.org's .zip (Windows) or .tar.xz (macOS, Linux).
+# nodejs.org's .zip (Windows) or .tar.xz (macOS, Linux). Android runs no downloaded
+# binaries (W^X), and node.rs is not in its graph.
 zip = { version = "9.8.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tar = { version = "0.4.46", default-features = false }
 liblzma = { version = "0.4.9", features = ["static"] }
+# Premium lossless's QuickJS (jsc.rs): deferred on Android, where building QuickJS on
+# the NDK is v2 work (plan 04).
+rquickjs = "0.14.0"
 # AirPlay speakers (airplay.rs): finding them on the network (only with Settings ›
 # Network › Allow local network scan on).
 mdns-sd = "0.22.0"
@@ -97,6 +127,11 @@ plist = "1.10.4"
 realfft = "3.5"
 crc32fast = "1.5.2"
 uuid = { version = "1.27", features = ["v4"] }
+
+# TLS on Android: rustls with ring. Pure Rust, so the NDK needs no CMake and no
+# OpenSSL, and the roots come from webpki-roots rather than a system store (05 §9).
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
