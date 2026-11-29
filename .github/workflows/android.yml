@@ -27,7 +27,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: android
+          # Bumped with the NDK below: a restored target/ would make cargo consider
+          # the cdylib up to date and skip the relink that this change is about.
+          key: android-ndk30
 
       - uses: android-actions/setup-android@v3
         with:
@@ -37,10 +39,15 @@ jobs:
 
       - name: NDK and SDK
         run: |
-          sdkmanager "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.1.0"
-          echo "ANDROID_NDK=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          # r30, not r28: skia-bindings uses the prebuilt Skia archives from
+          # rust-skia, which are compiled against libc++ 21 and therefore reference
+          # std::__ndk1::__hash_memory. NDK r28's c++_static does not define that
+          # symbol, so the link succeeds with it dangling and the device fails on
+          # dlopen with UnsatisfiedLinkError. r30 ships the matching libc++.
+          sdkmanager "ndk;30.0.16248370" "platforms;android-36" "build-tools;36.1.0"
+          echo "ANDROID_NDK=$ANDROID_SDK_ROOT/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/30.0.16248370" >> "$GITHUB_ENV"
 
       - name: Ninja for Skia
         run: sudo apt-get update && sudo apt-get install -y ninja-build

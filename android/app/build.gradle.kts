@@ -8,7 +8,8 @@ android {
     compileSdk = 36
     // Matches the NDK that CI installs and cargo-ndk uses. Gradle needs it to strip
     // the prebuilt Rust library; the Rust build itself is done by cargo-ndk.
-    ndkVersion = "28.2.13676358"
+    // r30 because skia-bindings' prebuilt Skia is compiled against libc++ 21.
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "io.bestrs"
