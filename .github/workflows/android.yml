@@ -79,6 +79,11 @@ jobs:
           cargo test --locked
 
       - name: Android check
+        # ring's build script compiles its C for the target with cc-rs, which looks up
+        # the NDK's API-level clang wrapper by these variables; minSdk is 26.
+        env:
+          CC_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
+          AR_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
         run: cargo check --target aarch64-linux-android --lib
 
       - name: Rust -> jniLibs
