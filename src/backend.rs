@@ -17,7 +17,10 @@ use crate::audio::{AudioCmd, AudioHandle};
 use crate::lyrics::{self, LyricsSet};
 use crate::model::{self, Card, Target, Thumb, Track, sized};
 use crate::stream::{self, Shared};
-use crate::{innertube, jsc, webmusic, ytdlp, ytm, ytmapi};
+use crate::{innertube, jsc, webmusic, ytm, ytmapi};
+// yt-dlp runs downloaded binaries, which Android doesn't (W^X): it's out of that graph.
+#[cfg(not(target_os = "android"))]
+use crate::ytdlp;
 
 #[derive(Default)]
 pub struct UnlikeVersions {
@@ -926,6 +929,8 @@ impl Backend {
             .build()?;
         std::fs::create_dir_all(&storage)?;
         let data_dir = storage;
+        // No yt-dlp on Android (W^X), so it never left cookies behind to clean up.
+        #[cfg(not(target_os = "android"))]
         ytdlp::remove_leftover_cookies(&data_dir);
         let http = crate::proxy::http();
         let lyrics = Arc::new(lyrics::Client::new(http.clone(), &data_dir));
@@ -1021,8 +1026,13 @@ impl Backend {
     async fn forget_session(&self) {
         self.api.sign_out();
         *self.premium.lock().await = Err(None);
-        let profile = self.login_profile();
-        let _ = tokio::task::spawn_blocking(move || crate::login::forget(&profile)).await;
+        // Android has no desktop webview profile to clear (its sign-in is task 23's
+        // LoginActivity, which clears its own cookies — plan D10's trap).
+        #[cfg(not(target_os = "android"))]
+        {
+            let profile = self.login_profile();
+            let _ = tokio::task::spawn_blocking(move || crate::login::forget(&profile)).await;
+        }
     }
 
     pub fn api(&self) -> Arc<ytmapi::Api> {
@@ -1287,6 +1297,11 @@ impl Backend {
                     Resp::VideoStream { video_id, max_height, stream: found.ok() }
                 }
                 Req::MusicVideo(song) => Resp::MusicVideo { video: self.music_video(&song).await?, song: song.id },
+                // Android: no animated covers (plan 01 §2). No request can arrive, and
+                // if one ever did, the honest answer is no clip.
+                #[cfg(target_os = "android")]
+                Req::Canvas(track) => Resp::Canvas { clip: None, video_id: track.id },
+                #[cfg(not(target_os = "android"))]
                 Req::Canvas(track) => Resp::Canvas { clip: crate::canvas::find(&self.http(), &self.data_dir, &track).await, video_id: track.id },
                 Req::Prefetch { video_id, song_of } => {
                     self.prefetch(video_id, song_of).await?;
@@ -1700,8 +1715,11 @@ impl Backend {
         // The sign-in window's copy of the session would go stale as the app takes new
         // cookies, and opening it again would show Google the old ones, which it treats
         // as stolen and signs the session out. Keep only the app's copy.
-        let profile = self.login_profile();
-        let _ = tokio::task::spawn_blocking(move || crate::login::forget(&profile)).await;
+        #[cfg(not(target_os = "android"))]
+        {
+            let profile = self.login_profile();
+            let _ = tokio::task::spawn_blocking(move || crate::login::forget(&profile)).await;
+        }
         Ok(())
     }
 
@@ -2522,6 +2540,14 @@ impl Backend {
                 let feed = session.feed(&self.http(), &self.jsc, video_id).await?.ok_or_else(|| anyhow::anyhow!("not an RSS podcast episode"))?;
                 self.feed_stream(feed).await?
             }
+            // Android runs no downloaded binaries (W^X, plan 01 §2): no yt-dlp, no Node.
+            // These sources have no fallback there; the anonymous and signed-in web
+            // clients cover the rest.
+            #[cfg(target_os = "android")]
+            Source::YtDlp | Source::YtDlpAfterBotCheck | Source::SafariHls => {
+                anyhow::bail!("this song needs a helper this platform doesn't have")
+            }
+            #[cfg(not(target_os = "android"))]
             Source::YtDlp | Source::YtDlpAfterBotCheck | Source::SafariHls => {
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
                 let format = if source == Source::SafariHls { ytdlp::Format::SafariHls } else { ytdlp::Format::File };

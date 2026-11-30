@@ -12,7 +12,12 @@ use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::mixer::{Mixer, MixerSource};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
 
+// Android has no AirPlay (plan 01 §2): its stand-in at the bottom of this file keeps the
+// engine's shape, inert by construction — no speaker is ever found, so nothing connects.
+#[cfg(not(target_os = "android"))]
 use crate::airplay;
+#[cfg(target_os = "android")]
+use airplay_stub as airplay;
 use crate::stream::{self, Shared};
 
 pub use crate::stream::TrackDecoder;
@@ -2259,5 +2264,66 @@ mod tests {
             assert!(rx.try_recv().is_err());
             assert!(player.empty());
         }
+    }
+}
+
+
+// Android: AirPlay doesn't exist there (plan 01 §2; the module matrix drops it), and its
+// crate isn't in the Android graph. This stand-in answers every call the engine makes
+// with the shape it expects, and it is dead by construction: `find` never finds a
+// speaker, `discover` never announces one, and the connect path sits behind the `if let
+// Some(speaker) = self.airplay_target()` that can never be taken. The desktop's real
+// one is `crate::airplay`.
+#[cfg(target_os = "android")]
+mod airplay_stub {
+    use std::time::Duration;
+
+    pub const PREFIX: &str = "airplay:";
+    /// Never reached: a speaker is only in use after a session played on it.
+    pub const LATENCY: Duration = Duration::ZERO;
+
+    pub fn discover() {}
+
+    pub fn find(_: &str) -> Option<Speaker> {
+        None
+    }
+
+    pub fn describe(_: &anyhow::Error) -> String {
+        "AirPlay isn't available".into()
+    }
+
+    pub struct Speaker {
+        pub id: String,
+        pub name: String,
+    }
+
+    pub struct Session;
+
+    impl Session {
+        pub fn connect(_: &Speaker) -> anyhow::Result<Session> {
+            anyhow::bail!("AirPlay isn't available")
+        }
+
+        pub fn volume(&self) -> Option<f32> {
+            None
+        }
+
+        pub fn play<S>(self, _: S, _: impl Fn() + Send + 'static) -> anyhow::Result<Stream> {
+            anyhow::bail!("AirPlay isn't available")
+        }
+    }
+
+    pub struct Stream;
+
+    impl Stream {
+        pub fn pauses(&self) -> bool {
+            false
+        }
+
+        pub fn pause(&self) {}
+
+        pub fn resume(&self) {}
+
+        pub fn set_volume(&self, _: f32) {}
     }
 }

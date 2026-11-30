@@ -26,6 +26,15 @@ impl Thumb {
     }
 }
 
+/// A small picture, and the name it shows when hovered. The Discord presence (desktop)
+/// and the artist responses (`backend`) both pass one around, so it lives with the app's
+/// types rather than with either feature.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Badge {
+    pub name: String,
+    pub url: String,
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Link {
     pub name: String,

@@ -426,12 +426,20 @@ impl Client {
             anyhow::bail!("lyrics verification failed recently; retrying later");
         }
         let profile = self.webview_profile.clone();
+        // Android has no Cloudflare webview to solve the challenge with (turnstile is
+        // desktop-only, plan 04): this source fails here, and the unverified ones stand in.
+        #[cfg(not(target_os = "android"))]
         let turnstile = match tokio::task::spawn_blocking(move || crate::turnstile::obtain(profile)).await? {
             Ok(t) => t,
             Err(e) => {
                 *self.challenge_failed.lock().unwrap() = Some(std::time::Instant::now());
                 return Err(e);
             }
+        };
+        #[cfg(target_os = "android")]
+        let turnstile: String = {
+            let _ = profile;
+            anyhow::bail!("the lyrics sign-in isn't available on this platform")
         };
         let resp: Value = self
             .http

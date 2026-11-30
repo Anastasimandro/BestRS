@@ -854,37 +854,67 @@ impl<S: rodio::Source> rodio::Source for Mp4Trim<S> {
     }
 }
 
+// The MP4 box helpers live here rather than with the video player: the audio side's
+// gapless trim reads them too, on every platform, while the video player is desktop-only.
+
+pub(crate) fn be32(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+pub(crate) fn be64(b: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?))
+}
+
+/// The complete boxes in `b`: type, contents.
+pub(crate) fn boxes(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let size = be32(b, at)? as usize;
+        let body = b.get(at + 8..at + size).filter(|_| size >= 8)?;
+        let kind = &b[at + 4..at + 8];
+        at += size;
+        Some((kind, body))
+    })
+}
+
+/// The first box along `path`.
+pub(crate) fn find<'a>(b: &'a [u8], path: &[&str]) -> Option<&'a [u8]> {
+    let (head, rest) = path.split_first()?;
+    let body = boxes(b).find(|(kind, _)| *kind == head.as_bytes())?.1;
+    if rest.is_empty() { Some(body) } else { find(body, rest) }
+}
+
 /// Reads the timescale from an `mvhd` or `mdhd` fullbox body (version 0 or 1).
 fn mp4_timescale(body: &[u8]) -> Option<u32> {
     match *body.first()? {
-        0 => crate::video::be32(body, 12),
-        1 => crate::video::be32(body, 20),
+        0 => be32(body, 12),
+        1 => be32(body, 20),
         _ => None,
     }
 }
 
 /// Parses a single-entry normal-rate `elst` fullbox body: `(segment_duration, media_time)`.
 fn mp4_elst_entry(body: &[u8]) -> Option<(u64, u64)> {
-    if crate::video::be32(body, 4)? != 1 {
+    if be32(body, 4)? != 1 {
         return None;
     }
     let (dur, mt, rate_off) = match *body.first()? {
-        0 => (crate::video::be32(body, 8)? as u64, crate::video::be32(body, 12)? as i32 as i64, 16),
-        1 => (crate::video::be64(body, 8)?, crate::video::be64(body, 16)? as i64, 24),
+        0 => (be32(body, 8)? as u64, be32(body, 12)? as i32 as i64, 16),
+        1 => (be64(body, 8)?, be64(body, 16)? as i64, 24),
         _ => return None,
     };
-    (crate::video::be32(body, rate_off)? == 0x0001_0000 && mt >= 0).then_some((dur, mt as u64))
+    (be32(body, rate_off)? == 0x0001_0000 && mt >= 0).then_some((dur, mt as u64))
 }
 
 /// Extracts `elst` from block 0's MP4 header, tolerating `moov` cut off after `trak`
 /// (e.g. when embedded cover art in `udta` runs past the first 64 KB).
 fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
     let moov = loop {
-        let raw = crate::video::be32(head, 0)? as u64;
+        let raw = be32(head, 0)? as u64;
         let kind = head.get(4..8)?;
         let (hdr, size) = match raw {
             0 => (8, head.len() as u64),
-            1 => (16, crate::video::be64(head, 8)?),
+            1 => (16, be64(head, 8)?),
             n => (8, n),
         };
         if size < hdr as u64 {
@@ -896,10 +926,10 @@ fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
         }
         head = head.get(usize::try_from(size).ok()?..)?;
     };
-    let movie_timescale = mp4_timescale(crate::video::find(moov, &["mvhd"])?)?;
-    crate::video::boxes(moov).filter(|(k, _)| *k == b"trak").find_map(|(_, trak)| {
-        let (segment_duration, media_time) = mp4_elst_entry(crate::video::find(trak, &["edts", "elst"])?)?;
-        let media_timescale = mp4_timescale(crate::video::find(trak, &["mdia", "mdhd"])?)?;
+    let movie_timescale = mp4_timescale(find(moov, &["mvhd"])?)?;
+    boxes(moov).filter(|(k, _)| *k == b"trak").find_map(|(_, trak)| {
+        let (segment_duration, media_time) = mp4_elst_entry(find(trak, &["edts", "elst"])?)?;
+        let media_timescale = mp4_timescale(find(trak, &["mdia", "mdhd"])?)?;
         Some(Mp4Elst { movie_timescale, media_timescale, segment_duration, media_time })
     })
 }

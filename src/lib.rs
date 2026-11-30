@@ -31,7 +31,8 @@ mod cache;
 mod canvas;
 #[cfg(not(target_os = "android"))]
 mod deeplink;
-#[cfg(not(target_os = "android"))]
+// Discord's presence is desktop-only (its crate isn't in the Android graph), but the
+// module keeps compiling for its Badge, an app type that lives in model.rs now.
 mod discord;
 mod downloads;
 #[cfg(not(target_os = "android"))]
@@ -40,7 +41,8 @@ mod images;
 #[cfg(not(target_os = "android"))]
 mod jam;
 mod innertube;
-#[cfg(not(target_os = "android"))]
+// jsc, translate and discord compile on Android too: the first with its engine switched
+// off (see the file), the last for its Badge alone, an app type now (model.rs).
 mod jsc;
 #[cfg(not(target_os = "android"))]
 mod lastfm;
@@ -72,7 +74,6 @@ mod stream;
 mod theme;
 #[cfg(not(target_os = "android"))]
 mod transfer;
-#[cfg(not(target_os = "android"))]
 mod translate;
 #[cfg(not(target_os = "android"))]
 mod tray;

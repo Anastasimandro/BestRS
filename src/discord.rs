@@ -227,12 +227,9 @@ impl Presence {
     }
 }
 
-/// A small picture, and the name it shows when hovered.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Badge {
-    pub name: String,
-    pub url: String,
-}
+// The badge itself is `crate::model::Badge`, an app type: the artist responses carry one
+// too, on every platform.
+pub use crate::model::Badge;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
