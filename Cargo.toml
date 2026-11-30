@@ -27,9 +27,6 @@ anyhow = "1.0.104"
 base64 = "0.22.1"
 bytes = "1.12.1"
 crossbeam-channel = "0.5.17"
-# Standard folders until the Android paths arrive over JNI (task 03). dirs-sys knows
-# Android: its lookups return nothing there, and every caller already takes that.
-directories = "6.0.0"
 # The desktop UI toolkit. Still in the Android graph for the few shared types it
 # supplies (model, art, bidi, cache, images): the Slint port (tasks 08-11) replaces
 # those touchpoints and then egui leaves this graph too. Everything desktop-system —
@@ -70,6 +67,9 @@ sys-locale = "0.3.2"
 # cfg(not(target_os = "android")) in lib.rs, so none of this may enter the Android
 # graph (task 02); `cargo tree -e features --target aarch64-linux-android` checks it.
 [target.'cfg(not(target_os = "android"))'.dependencies]
+# Standard folders (downloads.rs, vault.rs, transfer). dirs-sys finds nothing on
+# Android, and the app takes its folders over JNI instead (platform.rs, task 03).
+directories = "6.0.0"
 # Desktop windows (main.rs, ui/) and their image loaders.
 eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
 # Discord's local IPC (discord.rs).
@@ -134,6 +134,11 @@ uuid = { version = "1.27", features = ["v4"] }
 # OpenSSL, and the roots come from webpki-roots rather than a system store (05 §9).
 [target.'cfg(target_os = "android")'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+# JNI for the startup path queries (platform.rs) and, later, the service contract
+# (02 §4). Both are already in the Android graph through Slint and android-activity;
+# naming them direct only records that we call them ourselves.
+jni = "0.22"
+ndk-context = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.

@@ -12,6 +12,11 @@ mod i18n;
 mod appicon;
 #[cfg(not(target_os = "android"))]
 mod fullscreen;
+/// Android platform glue: the app's folders over JNI now (03); the controller, the
+/// image pipeline and the rest of the Slint bridge arrive with their tasks (08-11).
+/// The desktop never compiles this; `bestrs-android` reaches it as `ytm_rs::android`.
+#[cfg(target_os = "android")]
+pub mod android;
 mod hls;
 mod proxy;
 #[cfg(not(target_os = "android"))]

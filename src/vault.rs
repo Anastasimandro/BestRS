@@ -15,11 +15,22 @@ const SERVICE: &str = "ytm-rs";
 /// default one (`YTM_DATA_DIR` dev profiles, tests), so those never share or touch
 /// the real sign-ins.
 fn key(name: &str, data_dir: &Path) -> String {
-    let default = directories::ProjectDirs::from("", "", "ytm-rs").map(|d| d.data_dir().to_path_buf());
-    if default.as_deref() == Some(data_dir) {
+    // Android has no credential store: only the file backend runs there, and the
+    // app's private folder is the only data folder it can be, so the plain name is
+    // the key (task 03).
+    #[cfg(target_os = "android")]
+    {
+        let _ = data_dir;
         name.to_owned()
-    } else {
-        format!("{name} ({})", data_dir.display())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let default = directories::ProjectDirs::from("", "", "ytm-rs").map(|d| d.data_dir().to_path_buf());
+        if default.as_deref() == Some(data_dir) {
+            name.to_owned()
+        } else {
+            format!("{name} ({})", data_dir.display())
+        }
     }
 }
 

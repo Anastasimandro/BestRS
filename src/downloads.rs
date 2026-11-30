@@ -73,7 +73,16 @@ struct State {
 static STATE: LazyLock<RwLock<State>> =
     LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder(), per_list: false, file_lyrics: FileLyrics::Synced, gone: HashSet::new(), saved: Vec::new() }));
 
+/// Music\ytm-rs. Android: the app's own downloads folder - without storage
+/// permissions there is no shared Music folder (D9), and filesDir is what survives
+/// a reboot.
+#[cfg(target_os = "android")]
+pub fn default_folder() -> PathBuf {
+    crate::android::platform::downloads_dir()
+}
+
 /// Music\ytm-rs.
+#[cfg(not(target_os = "android"))]
 pub fn default_folder() -> PathBuf {
     let base = directories::UserDirs::new()
         .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))

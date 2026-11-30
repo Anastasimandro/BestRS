@@ -34,7 +34,17 @@ pub struct Client {
 
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
-        Self { http, dir: data_dir.join("translations") }
+        // Android keeps the translations in cacheDir with the rest of the re-fetchable
+        // cache (platform.rs): the system may empty it, and each file is fetched again
+        // the next time its song plays.
+        #[cfg(target_os = "android")]
+        let dir = {
+            let _ = data_dir;
+            crate::android::platform::cache_dir().join("translations")
+        };
+        #[cfg(not(target_os = "android"))]
+        let dir = data_dir.join("translations");
+        Self { http, dir }
     }
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.

@@ -9,6 +9,12 @@ publish = false
 name = "bestrs_android"
 crate-type = ["cdylib"]
 
+[dependencies]
+# The shared library: this cdylib is its Android shell (02 §1). From task 03 on the
+# .so contains the core, and android_main wires it up piece by piece per roadmap task.
+# (The import name stays ytm_rs: that is the lib target's name.)
+ytm-rs = { path = ".." }
+
 # Android-only dependencies. The desktop graph never sees Slint, Skia or the Android
 # activity glue because this crate is not a default workspace member.
 [target.'cfg(target_os = "android")'.dependencies]
