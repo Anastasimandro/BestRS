@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 #[cfg(not(target_os = "android"))]
 use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps};
+#[cfg(not(target_os = "android"))]
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 #[cfg(not(target_os = "android"))]
 use serde::{Deserialize, Serialize};
