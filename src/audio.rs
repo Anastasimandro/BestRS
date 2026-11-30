@@ -2324,6 +2324,8 @@ mod airplay_stub {
 
         pub fn resume(&self) {}
 
+        pub fn flush(&self) {}
+
         pub fn set_volume(&self, _: f32) {}
     }
 }

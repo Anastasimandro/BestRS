@@ -1,33 +1,42 @@
-//! Discord Rich Presence: "Listening to <song>" with cover art and a progress bar, laid
-//! out as the listener sets it in Settings › Connections.
+﻿//! Discord Rich Presence: "Listening to <song>" with cover art and a progress bar, laid
+//! out as the listener sets it in Settings â€º Connections.
 //!
 //! A worker thread owns the IPC pipe so a missing or restarting Discord never blocks the
 //! UI. The UI sends the wanted state whenever it changes; the worker coalesces bursts
 //! (Discord rate-limits activity updates) and reconnects every 15 s while Discord is
 //! closed.
 
+#[cfg(not(target_os = "android"))]
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+#[cfg(not(target_os = "android"))]
 use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
+#[cfg(not(target_os = "android"))]
 use serde::{Deserialize, Serialize};
 
 /// Application ID from the Discord Developer Portal. Its name is what Discord shows
 /// as "Listening to <name>" in the profile card.
+#[cfg(not(target_os = "android"))]
 const CLIENT_ID: &str = "1521756469433991299";
 
 /// That application's name, unless the listener gives another.
+#[cfg(not(target_os = "android"))]
 pub const APP_NAME: &str = "Youtube Music";
 
 /// ytm-rs's icon, from its website: the example song's artwork in Settings' preview.
+#[cfg(not(target_os = "android"))]
 pub const ICON: &str = "https://grapedjuice.github.io/ytm-rs/icon-192.png";
 
+#[cfg(not(target_os = "android"))]
 const RETRY: Duration = Duration::from_secs(15);
 
 /// What a line of the card shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg(not(target_os = "android"))]
 pub enum Show {
     Title,
     Artist,
@@ -35,6 +44,7 @@ pub enum Show {
     Nothing,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Show {
     pub const ALL: [Self; 4] = [Self::Title, Self::Artist, Self::Album, Self::Nothing];
 
@@ -51,6 +61,7 @@ impl Show {
 /// What the member list shows after "Listening to".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg(not(target_os = "android"))]
 pub enum Status {
     Name,
     #[default]
@@ -58,6 +69,7 @@ pub enum Status {
     Line2,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Status {
     pub const ALL: [Self; 3] = [Self::Name, Self::Line1, Self::Line2];
 }
@@ -65,14 +77,16 @@ impl Status {
 /// What the small picture on the artwork's corner shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg(not(target_os = "android"))]
 pub enum BadgeShows {
     #[default]
     Nothing,
     Artist,
-    /// The icon picked in Settings › Appearance › App icon.
+    /// The icon picked in Settings â€º Appearance â€º App icon.
     AppIcon,
 }
 
+#[cfg(not(target_os = "android"))]
 impl BadgeShows {
     pub const ALL: [Self; 3] = [Self::Nothing, Self::Artist, Self::AppIcon];
 
@@ -86,6 +100,7 @@ impl BadgeShows {
 }
 
 /// Also reads the on/off switch it was before, which showed the app's icon.
+#[cfg(not(target_os = "android"))]
 impl<'de> Deserialize<'de> for BadgeShows {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -108,6 +123,7 @@ impl<'de> Deserialize<'de> for BadgeShows {
 /// A YouTube Music page a button or the artwork opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg(not(target_os = "android"))]
 pub enum Page {
     None,
     Song,
@@ -117,6 +133,7 @@ pub enum Page {
     Jam,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Page {
     pub const ALL: [Self; 5] = [Self::None, Self::Song, Self::Artist, Self::Album, Self::Jam];
 
@@ -141,9 +158,10 @@ impl Page {
     }
 }
 
-/// How the card looks: Settings › Connections › Discord.
+/// How the card looks: Settings â€º Connections â€º Discord.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg(not(target_os = "android"))]
 pub struct Prefs {
     pub when_paused: bool,
     pub hide_details: bool,
@@ -162,6 +180,7 @@ pub struct Prefs {
     pub buttons: [Page; 2],
 }
 
+#[cfg(not(target_os = "android"))]
 impl Default for Prefs {
     fn default() -> Self {
         Self {
@@ -183,6 +202,7 @@ impl Default for Prefs {
 
 /// The song as Discord gets to know it.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg(not(target_os = "android"))]
 pub struct Presence {
     pub video_id: String,
     pub title: String,
@@ -203,6 +223,7 @@ pub struct Presence {
     pub jam: Option<String>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Presence {
     fn url(&self, page: Page) -> Option<String> {
         match page {
@@ -232,6 +253,7 @@ impl Presence {
 pub use crate::model::Badge;
 
 #[derive(Clone, Debug, PartialEq)]
+#[cfg(not(target_os = "android"))]
 pub struct Line {
     pub text: String,
     pub url: Option<String>,
@@ -240,6 +262,7 @@ pub struct Line {
 /// The card as Discord draws it, from a song and the listener's settings. Settings'
 /// preview draws the same thing.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg(not(target_os = "android"))]
 pub struct Card {
     pub name: Option<String>,
     pub status: Status,
@@ -254,6 +277,7 @@ pub struct Card {
     pub buttons: Vec<(&'static str, String)>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Card {
     pub fn new(p: &Presence, prefs: &Prefs) -> Self {
         let name = Some(prefs.app_name.trim()).filter(|n| !n.is_empty()).map(str::to_owned);
@@ -325,7 +349,7 @@ impl Card {
             && *buttons == other.buttons
     }
 
-    /// The member list's "Listening to …".
+    /// The member list's "Listening to â€¦".
     pub fn status_text(&self) -> &str {
         let line = |i: usize| self.lines[i].as_ref().map(|l| l.text.as_str());
         match self.status {
@@ -351,10 +375,12 @@ impl Card {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 pub struct Discord {
     tx: Sender<Option<Card>>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Discord {
     pub fn spawn() -> Option<Self> {
         let id = std::env::var("YTM_DISCORD_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| CLIENT_ID.to_owned());
@@ -369,6 +395,7 @@ impl Discord {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn run(id: &str, rx: Receiver<Option<Card>>) {
     let mut client: Option<DiscordIpcClient> = None;
     let mut want: Option<Card> = None;
@@ -434,6 +461,7 @@ fn run(id: &str, rx: Receiver<Option<Card>>) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn activity(c: &Card) -> Activity<'_> {
     let mut a = Activity::new().activity_type(ActivityType::Listening).status_display_type(match c.status {
         Status::Name => StatusDisplayType::Name,
@@ -479,6 +507,7 @@ fn activity(c: &Card) -> Activity<'_> {
 }
 
 /// Discord rejects text fields shorter than 2 or longer than 128 characters.
+#[cfg(not(target_os = "android"))]
 fn field(s: &str) -> String {
     let mut out: String = s.chars().take(128).collect();
     while out.chars().count() < 2 {
@@ -488,6 +517,7 @@ fn field(s: &str) -> String {
 }
 
 #[cfg(test)]
+#[cfg(not(target_os = "android"))]
 mod tests {
     use super::*;
 
