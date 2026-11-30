@@ -122,7 +122,8 @@ mod file {
     use std::path::{Path, PathBuf};
 
     /// No store here: the secret is a file named after its key, in the data folder.
-    fn path(key: &str, dir: &Path) -> PathBuf {
+    /// `pub(super)`: the unix tests name the same file this writes.
+    pub(super) fn path(key: &str, dir: &Path) -> PathBuf {
         let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
         dir.join(format!("{safe}.secret"))
     }
