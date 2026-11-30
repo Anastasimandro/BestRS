@@ -43,7 +43,7 @@ pub fn init() {
 /// creates its folder again on demand.
 fn ensure_layout() {
     // The session folder is in first position: the vault writes into it (task 04).
-    for dir in [session_dir(), downloads_dir(), cache_dir().join("thumbs")] {
+    for dir in [session_dir(), downloads_dir().as_path(), cache_dir().join("thumbs").as_path()] {
         match std::fs::create_dir_all(&dir) {
             Ok(()) => log::info!("platform: ready {}", dir.display()),
             Err(e) => log::warn!("platform: couldn't create {}: {e}", dir.display()),
