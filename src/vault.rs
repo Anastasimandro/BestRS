@@ -6,6 +6,8 @@
 //! secret is split over numbered entries: `name`, `name #2`, `name #3`, …
 //! Linux without a Secret Service running, a Keychain that refuses, and other
 //! systems keep the secret in a file only this user can read, in the data folder.
+//! Android has no credential store at all and none may be pulled in (D9, D15): the
+//! file is the only backend there, in the session folder (task 04).
 
 use std::path::Path;
 
@@ -135,9 +137,14 @@ mod file {
 
     pub fn set(key: &str, dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path(key, dir))?;
-        Ok(f.write_all(secret)?)
+        f.write_all(secret)?;
+        // `mode` applies only when the file is created: one an earlier run left wider
+        // keeps its permissions on rewrite. Owner-only is the whole point of the file
+        // backend, so every write ends by enforcing it rather than trusting the first.
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        Ok(())
     }
 
     pub fn delete(key: &str, dir: &Path) -> anyhow::Result<()> {
@@ -150,7 +157,7 @@ mod file {
 
 /// The store everywhere but Windows: the Keychain on macOS or the Secret Service on
 /// Linux when one answers, otherwise the file in `dir`.
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 mod either {
     use std::path::Path;
 
@@ -196,8 +203,34 @@ mod either {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 use either as backend;
+
+/// Android: no credential store exists and none may be pulled in (D9, D15): the
+/// secrets are owner-only files in the session folder the platform layer made under
+/// noBackupFilesDir, which device backups and transfers never copy. The per-app
+/// sandbox already walls the folder off from every other app, so the Keystore
+/// wrapping BitChord puts its cookies in (its `EncryptedPrefs`, with the self-repair
+/// for keysets that stop matching the device after a restore) buys nothing here:
+/// that machinery exists because its file *can* be copied by a backup, this one
+/// can't. The caller's `data_dir` is filesDir — right for downloads and caches,
+/// wrong for cookies — so the folder is decided here, not by the caller.
+#[cfg(target_os = "android")]
+mod backend {
+    use std::path::Path;
+
+    pub fn get(key: &str, _data_dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+        super::file::get(key, crate::android::platform::session_dir())
+    }
+
+    pub fn set(key: &str, _data_dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
+        super::file::set(key, crate::android::platform::session_dir(), secret)
+    }
+
+    pub fn delete(key: &str, _data_dir: &Path) -> anyhow::Result<()> {
+        super::file::delete(key, crate::android::platform::session_dir())
+    }
+}
 
 /// Windows has only the Credential Manager; the data folder is just part of the key.
 #[cfg(windows)]
@@ -298,6 +331,27 @@ mod unix_tests {
             assert_eq!(files[0].metadata().unwrap().permissions().mode() & 0o777, 0o600);
         }
         eprintln!("stored in {}", if in_keyring { "the credential store" } else { "a file" });
+        super::delete("test", &dir);
+        assert!(super::get("test", &dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file an earlier run left with wider permissions is tightened by the next save,
+    /// not kept for good: `mode(0o600)` only applies at creation.
+    #[test]
+    fn rewrite_tightens_file_permissions() {
+        if super::either::use_store() {
+            eprintln!("YTM_TEST_KEYRING set: skipped");
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ytm-rs-vault-perm-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = super::file::path(&super::key("test", &dir), &dir);
+        std::fs::write(&file, b"stale").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o666)).unwrap();
+        super::set("test", &dir, b"fresh").unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         super::delete("test", &dir);
         assert!(super::get("test", &dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);

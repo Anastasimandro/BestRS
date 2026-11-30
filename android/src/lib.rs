@@ -26,6 +26,13 @@ fn android_main(app: slint::android::AndroidApp) {
     // where it happens, with the reason in the log.
     ytm_rs::android::platform::init();
 
+    // Task 04's on-device proof, until login (task 23) gives the vault a real user:
+    // plants, reads back, then deletes a probe secret, so `adb logcat -s bestrs` and
+    // `run-as io.bestrs ls -l no_backup/session` show the file-backed session working.
+    // Compiled into debug builds only; release never carries it.
+    #[cfg(debug_assertions)]
+    ytm_rs::android::platform::vault_self_check();
+
     if let Err(error) = slint::android::init(app) {
         log::error!("Slint Android backend failed: {error}");
         return;

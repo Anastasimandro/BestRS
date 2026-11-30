@@ -42,9 +42,8 @@ pub fn init() {
 /// A folder that can't be made is only logged: nothing has been lost, and every writer
 /// creates its folder again on demand.
 fn ensure_layout() {
-    // noBackupFilesDir too: task 04's session file goes there, and its getter has no
-    // other caller yet.
-    for dir in [downloads_dir(), cache_dir().join("thumbs"), no_backup_dir().join("session")] {
+    // The session folder is in first position: the vault writes into it (task 04).
+    for dir in [session_dir(), downloads_dir(), cache_dir().join("thumbs")] {
         match std::fs::create_dir_all(&dir) {
             Ok(()) => log::info!("platform: ready {}", dir.display()),
             Err(e) => log::warn!("platform: couldn't create {}: {e}", dir.display()),
@@ -113,8 +112,63 @@ pub fn no_backup_dir() -> &'static Path {
     NO_BACKUP_DIR.get().map_or(Path::new(""), |p| p)
 }
 
+/// Where the vault keeps the sign-in and the settings stored with it (task 04, D10,
+/// 02 §8): inside noBackupFilesDir, which device backups and transfers never
+/// copy, so the Google cookie stays on this device even if backups are ever switched
+/// on (the manifest's `allowBackup="false"` is the first lock on that door, this is
+/// the second). Resolved once; reads are plain memory, never JNI.
+pub fn session_dir() -> &'static Path {
+    static SESSION_DIR: OnceLock<PathBuf> = OnceLock::new();
+    SESSION_DIR.get_or_init(|| no_backup_dir().join("session"))
+}
+
 /// Where downloaded songs go: filesDir/downloads. App-private (D9): no storage
 /// permission asked, and it survives a reboot and an app update.
 pub fn downloads_dir() -> PathBuf {
     data_dir().join("downloads")
+}
+
+/// Debug builds only (every CI artifact is one; release never compiles this): puts the
+/// file-backed vault through its paces on the device until login (task 23) gives it a
+/// real user there. Launches alternate two steps, each logged under the `bestrs` tag:
+/// one plants a probe secret and reads it back, the next finds it intact — which is
+/// the persistence across launches the task asks for — then deletes it and confirms it
+/// is gone, which is what signing out does. Between launches, `adb shell run-as
+/// io.bestrs ls -l no_backup/session` (no root) shows the file and its 0600 mode.
+pub fn vault_self_check() {
+    const PROBE: &str = "android vault self check";
+    const PLANT: &[u8] = b"planted by the debug self check";
+    let dir = data_dir();
+    match crate::vault::get(PROBE, dir) {
+        Some(bytes) => {
+            log::info!(
+                "vault: probe survived the last launch ({} bytes) - persistence across launches holds",
+                bytes.len()
+            );
+            crate::vault::delete(PROBE, dir);
+            if crate::vault::get(PROBE, dir).is_none() {
+                log::info!("vault: probe deleted - signing out holds");
+            } else {
+                log::error!("vault: probe survived its own delete - signing out is broken");
+            }
+            // Plant again so the next launch can keep checking persistence.
+            if let Err(e) = crate::vault::set(PROBE, dir, PLANT) {
+                log::error!("vault: couldn't replant the probe: {e:#}");
+            }
+        }
+        None => {
+            log::info!("vault: no probe found (as after a sign-out or a first run); planting one");
+            if let Err(e) = crate::vault::set(PROBE, dir, PLANT) {
+                log::error!("vault: couldn't plant the probe: {e:#}");
+                return;
+            }
+            match crate::vault::get(PROBE, dir) {
+                Some(bytes) => log::info!(
+                    "vault: probe read back ({} bytes); `run-as io.bestrs ls -l no_backup/session` should show it 0600",
+                    bytes.len()
+                ),
+                None => log::error!("vault: probe vanished right after planting"),
+            }
+        }
+    }
 }
