@@ -254,12 +254,15 @@ fn install_panic_hook(dir: PathBuf) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let file = dir.join(format!("panic-{}.txt", crate::unix_secs()));
+        // No backtrace: a cdylib only carries its exported names in the dynamic symbol
+        // table, so on the phone every frame of one prints `<unknown>` — thirty lines of
+        // noise in a file the user is about to mail. The location and the message below
+        // are what names the bug.
         let body = format!(
-            "BestRS {} · {} · thread '{}'\n{info}\n\n{}\n",
+            "BestRS {} · {} · thread '{}'\n{info}\n",
             env!("CARGO_PKG_VERSION"),
             crate::iso_utc(crate::unix_ms()),
-            std::thread::current().name().unwrap_or("<unnamed>"),
-            std::backtrace::Backtrace::force_capture()
+            std::thread::current().name().unwrap_or("<unnamed>")
         );
         match OpenOptions::new().create(true).append(true).open(&file).and_then(|mut f| f.write_all(body.as_bytes())) {
             Ok(()) => eprintln!("bestrs: panic written to {}", file.display()),
