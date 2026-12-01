@@ -310,6 +310,17 @@ pub fn audio_self_check(audio: &AudioHandle) {
             std::thread::sleep(std::time::Duration::from_secs(1));
             audio.set_volume(0.7);
             log::info!("audio: self-check muted and back; leaving the tone playing for the lock test");
+            // Every 5 minutes, where the tone is: the position advancing across the
+            // locked minutes is the log's proof that playback never stopped (the engine
+            // itself is silent while a song plays). Ends with the tone's own `Finished`
+            // (six ticks at 300 s cover the tone's 1800 s; the last lands at its end).
+            for _ in 0..6 {
+                std::thread::sleep(std::time::Duration::from_secs(300));
+                if !status.playing.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                log::info!("audio: self-check still playing, at {:?}", status.position());
+            }
         }
     });
     if spawned.is_err() {
