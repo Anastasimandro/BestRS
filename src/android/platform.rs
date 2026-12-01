@@ -12,6 +12,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crossbeam_channel::{Receiver, unbounded};
+
+use crate::audio::{AudioEvent, AudioHandle};
+
 static FILES_DIR: OnceLock<PathBuf> = OnceLock::new();
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static NO_BACKUP_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -192,5 +196,123 @@ pub fn vault_self_check() {
                 None => log::error!("vault: probe vanished right after planting"),
             }
         }
+    }
+}
+
+// --- Audio (task 06) ---
+
+/// The app's audio engine, spawned once. In a static because the engine's thread ends
+/// when its last `AudioHandle` drops (`audio::run` returns on a disconnected channel),
+/// and the Slint loop must outlive this function: the desktop keeps its handle in the
+/// UI App, which the controller bridge (task 11) will mirror by taking it from here.
+static AUDIO: OnceLock<AudioHandle> = OnceLock::new();
+
+/// Spawns the engine and logs its events. Called once from `android_main`, before the
+/// Slint loop, so the device is ready by the time anything asks to play (and a failure
+/// is in the log when the screen comes up).
+///
+/// The engine is the same one the desktop runs: one owner thread (`audio::run`) that
+/// opens cpal's output — on Android the AAudio host, whose JNI side reads `ndk-context`,
+/// already set up by android-activity before `android_main` — at the device's own sample
+/// rate, with rodio's 50 ms callback buffer (`DeviceSinkBuilder::from_device`), and lets
+/// it go again after 30 s of silence. Nothing here stops or starts it for the activity's
+/// lifecycle: background playback is the point (02 §5 rule 3), and AAudio keeps the
+/// stream while the process lives. Device changes and errors come back through the
+/// engine's own `DeviceLost` reopening.
+pub fn start_audio() -> &'static AudioHandle {
+    let (events_tx, events_rx) = unbounded();
+    let audio = AUDIO.get_or_init(|| {
+        // 0.8 and the logarithmic slider are the desktop's defaults; settings persistence
+        // arrives with the controller (task 11). The wake is a no-op for now: nothing in
+        // the Slint tree reads the engine's state yet, and task 11's controller replaces
+        // it with whatever wakes its event loop.
+        crate::audio::spawn(0.8, true, None, events_tx, || {})
+    });
+    log_events(events_rx);
+    audio
+}
+
+/// Drains the engine's events so the channel never fills, logging each under `bestrs`.
+/// The controller (task 11) will consume them for the UI instead; until then the log is
+/// the consumer, which is also how the self-check's progress is followed.
+fn log_events(rx: Receiver<AudioEvent>) {
+    let spawned = std::thread::Builder::new().name("audio-events".into()).spawn(move || {
+        while let Ok(event) = rx.recv() {
+            match event {
+                AudioEvent::Finished { generation } => log::info!("audio: generation {generation} finished"),
+                AudioEvent::Ending { generation } => log::debug!("audio: generation {generation} nears its end"),
+                AudioEvent::PrepareNext { generation } => log::debug!("audio: staging generation {generation} for gapless"),
+                AudioEvent::GaplessAdvanced { generation } => log::info!("audio: gapless advanced to generation {generation}"),
+                AudioEvent::Interrupted { generation, at, failure } => {
+                    log::warn!("audio: generation {generation} interrupted at {at:?} ({}): {}", failure.offer_backup, failure.reason)
+                }
+                AudioEvent::Error(message) => log::warn!("audio: {message}"),
+            }
+        }
+    });
+    // Without the drain thread the channel would just fill up; keep going and let the
+    // first `Start` report the reason in the log.
+    if spawned.is_err() {
+        log::warn!("audio: couldn't spawn the event drain thread");
+    }
+}
+
+/// Debug builds only, like the vault probe: drives the engine through what the task asks
+/// the phone to prove (08 task 06) with a synthesized tone, since the stream resolver
+/// that produces a real song is task 18. `adb logcat -s bestrs` then shows, in order:
+/// the device opening at its native rate (`audio: output device ...`), the tone starting,
+/// the volume change, a pause and a resume, and the position advancing; leaving it
+/// playing is what the 20-minute screen-locked test listens to, and
+/// `adb logcat -s AAudio:V` is the underrun check. Release builds compile nothing here.
+#[cfg(debug_assertions)]
+pub fn audio_self_check(audio: &AudioHandle) {
+    // The command type it drives exists in debug builds only (see `AudioCmd::SelfCheck`).
+    use crate::audio::AudioCmd;
+
+    // The handle is cloned so the driver thread owns its sender: `Builder::spawn`
+    // requires 'static, and callers should not have to hold a `&'static` for that.
+    let audio = audio.clone();
+    let spawned = std::thread::Builder::new().name("audio-self-check".into()).spawn({
+        let status = audio.status.clone();
+        move || {
+            // Volume first, so the tone lands at the level the Volume path set (0.7 on
+            // the logarithmic slider is about -9 dB of a full-scale sine: audible, not
+            // blasting). Then the tone itself, 30 min so the locked test fits inside it.
+            audio.set_volume(0.7);
+            audio.send(AudioCmd::SelfCheck { seconds: 30 * 60 });
+            // Give the engine time to open the device and start, then say where it is.
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            log::info!(
+                "audio: self-check playing {} at {:?} of {:?}, device latency {:?}",
+                status.playing.load(std::sync::atomic::Ordering::Relaxed),
+                status.position(),
+                status.duration(),
+                status.latency()
+            );
+            // Pause and resume through the real commands (the media controls' path from
+            // task 22 on), each state read back from the atomics the UI will read.
+            audio.send(AudioCmd::Pause);
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            log::info!(
+                "audio: self-check after pause: playing {}",
+                status.playing.load(std::sync::atomic::Ordering::Relaxed)
+            );
+            audio.send(AudioCmd::Resume);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            log::info!(
+                "audio: self-check after resume: playing {}, at {:?}",
+                status.playing.load(std::sync::atomic::Ordering::Relaxed),
+                status.position()
+            );
+            // Mute and back (the Volume path with 0.0), then leave it playing for the
+            // screen-locked stretch.
+            audio.set_volume(0.0);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            audio.set_volume(0.7);
+            log::info!("audio: self-check muted and back; leaving the tone playing for the lock test");
+        }
+    });
+    if spawned.is_err() {
+        log::warn!("audio: couldn't spawn the self-check driver thread");
     }
 }

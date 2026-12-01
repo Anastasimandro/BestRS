@@ -31,6 +31,15 @@ fn android_main(app: slint::android::AndroidApp) {
     // that says which file this run writes to.
     ytm_rs::android::diagnostics::attach_file();
 
+    // Task 06: the audio engine. Spawned before the Slint loop, so the device is open by
+    // the time anything can ask to play and an engine error is already in the log. Debug
+    // builds then play a synthesized tone through the real engine path (device open,
+    // volume, pause/resume, position) — the on-device proof for this task while the
+    // stream resolver that plays real songs is still task 18.
+    let _audio = ytm_rs::android::platform::start_audio();
+    #[cfg(debug_assertions)]
+    ytm_rs::android::platform::audio_self_check(_audio);
+
     // Task 04's on-device proof, until login (task 23) gives the vault a real user:
     // plants, reads back, then deletes a probe secret, so `adb logcat -s bestrs` and
     // `run-as io.bestrs ls -l no_backup/session` show the file-backed session working.
