@@ -42,17 +42,26 @@ pub fn init() {
 /// A folder that can't be made is only logged: nothing has been lost, and every writer
 /// creates its folder again on demand.
 fn ensure_layout() {
-    // The session folder is in first position: the vault writes into it (task 04).
-    for dir in [session_dir(), downloads_dir().as_path(), cache_dir().join("thumbs").as_path()] {
-        match std::fs::create_dir_all(&dir) {
+    // The session folder is in first position: the vault writes into it (task 04); the
+    // log folder follows so `adb shell run-as io.bestrs ls logs` works from the first
+    // launch (task 05).
+    for dir in [session_dir(), downloads_dir().as_path(), cache_dir().join("thumbs").as_path(), logs_dir().as_path()] {
+        match std::fs::create_dir_all(dir) {
             Ok(()) => log::info!("platform: ready {}", dir.display()),
             Err(e) => log::warn!("platform: couldn't create {}: {e}", dir.display()),
         }
     }
 }
 
-/// The folders, in filesDir / cacheDir / noBackupFilesDir order.
-fn query() -> Result<(PathBuf, PathBuf, PathBuf), jni::errors::Error> {
+/// Runs `f` with the Application object, attaching this thread to the JVM if it isn't
+/// already. The caller must be somewhere a class can be found from — the UI thread, which
+/// carries the app's class loader (see `diagnostics::share_log`); a worker thread would
+/// have to load through the Application's own loader.
+///
+/// Used once per user action, never per frame (02 §4).
+pub(crate) fn with_app<R>(
+    f: impl FnOnce(&mut jni::Env<'_>, &jni::objects::JObject<'_>) -> Result<R, jni::errors::Error>,
+) -> Result<R, jni::errors::Error> {
     // android-activity has set this up before android_main (see the crate's comment);
     // there is nothing sensible to do if it didn't, so a panic here is the honest outcome.
     let ctx = ndk_context::android_context();
@@ -67,9 +76,16 @@ fn query() -> Result<(PathBuf, PathBuf, PathBuf), jni::errors::Error> {
         // don't own the reference: android-activity releases it at teardown), and this
         // is the only place a raw pointer enters Rust code.
         let app = unsafe { jni::objects::JObject::from_raw(env, ctx.context().cast()) };
-        let files = context_dir(env, &app, jni::jni_str!("getFilesDir"))?;
-        let cache = context_dir(env, &app, jni::jni_str!("getCacheDir"))?;
-        let no_backup = context_dir(env, &app, jni::jni_str!("getNoBackupFilesDir"))?;
+        f(env, &app)
+    })
+}
+
+/// The folders, in filesDir / cacheDir / noBackupFilesDir order.
+fn query() -> Result<(PathBuf, PathBuf, PathBuf), jni::errors::Error> {
+    with_app(|env, app| {
+        let files = context_dir(env, app, jni::jni_str!("getFilesDir"))?;
+        let cache = context_dir(env, app, jni::jni_str!("getCacheDir"))?;
+        let no_backup = context_dir(env, app, jni::jni_str!("getNoBackupFilesDir"))?;
         Ok((files, cache, no_backup))
     })
 }
@@ -126,6 +142,12 @@ pub fn session_dir() -> &'static Path {
 /// permission asked, and it survives a reboot and an app update.
 pub fn downloads_dir() -> PathBuf {
     data_dir().join("downloads")
+}
+
+/// Where the log and the panic files go: filesDir/logs (02 §8). Made with the rest of the
+/// layout at startup; a writer that finds it missing makes it again (`FileSink::open`).
+pub fn logs_dir() -> PathBuf {
+    data_dir().join("logs")
 }
 
 /// Debug builds only (every CI artifact is one; release never compiles this): puts the

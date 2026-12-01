@@ -44,6 +44,9 @@ android {
 }
 
 dependencies {
-    // Task 00 needs no AndroidX: MainActivity is the framework's NativeActivity.
-    // Phase 4 adds androidx.media for NotificationCompat.MediaStyle.
+    // Task 00 needed no AndroidX: MainActivity is the framework's NativeActivity.
+    // Task 05 adds it for FileProvider: the log share sheet needs a content:// URI, and
+    // FileProvider is the component that serves one file to one app at a time. (05 §4.2
+    // already names this dependency for phase 4's NotificationCompat.MediaStyle.)
+    implementation("androidx.core:core-ktx:1.15.0")
 }

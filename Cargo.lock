@@ -573,7 +573,6 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 name = "bestrs-android"
 version = "2.0.2"
 dependencies = [
- "android_logger",
  "log",
  "slint",
  "slint-build",
@@ -9795,6 +9794,7 @@ dependencies = [
 name = "ytm-rs"
 version = "2.0.2"
 dependencies = [
+ "android_logger",
  "anyhow",
  "base64 0.22.1",
  "bytes",

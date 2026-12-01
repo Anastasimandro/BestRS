@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the log share sheet may hand to another app (task 05). Only the logs folder:
+     downloads, the session and the rest of the app's files stay unshareable. -->
+<paths>
+    <files-path name="logs" path="logs/" />
+</paths>

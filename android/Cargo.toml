@@ -26,8 +26,8 @@ slint = { version = "1.19.1", default-features = false, features = [
     "accessibility",
 ] }
 # android-activity (pulled in by Slint) initializes ndk-context before android_main,
-# so this crate does not depend on ndk-context directly.
-android_logger = "0.15"
+# so this crate does not depend on ndk-context directly. Logging lives in the shared
+# library (src/android/diagnostics.rs) from task 05 on, so android_logger is not here.
 log = "0.4"
 
 [build-dependencies]

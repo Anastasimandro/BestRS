@@ -26,5 +26,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Serves filesDir/logs to the app the user picks in the share sheet, one
+             temporary read grant at a time (task 05). Not exported, so nothing else can
+             ask for the log by itself. The authority matches LogSharing.kt. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="io.bestrs.logs"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

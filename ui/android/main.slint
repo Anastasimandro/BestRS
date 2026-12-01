@@ -1,19 +1,68 @@
 import { Palette } from "palette.slint";
 
-// Task 00's only screen: it proves that the Rust library, the Slint backend and the
-// Gradle packaging all reach the phone. No product feature lives here yet.
+// Task 00's only screen, which now also carries task 05's way to get the log off the
+// phone. It is still not a product screen: the shell, the tokens and the real components
+// arrive with tasks 08-10, and the Settings entry that shares the log with it (task 17).
 export component MainWindow inherits Window {
+    // From Rust (tr! in src/android/diagnostics.rs): no English string lives in this file.
+    in property <string> share-log-label;
+    callback share-log();
+
     Rectangle {
         width: 100%;
         height: 100%;
         background: Palette.background;
 
-        Text {
-            text: "BestRS";
-            color: Palette.on-background;
-            font-size: 32px;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+        VerticalLayout {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            alignment: center;
+            spacing: 24px;
+            padding: 24px;
+
+            Text {
+                text: "BestRS";
+                color: Palette.on-background;
+                font-size: 32px;
+                horizontal-alignment: center;
+            }
+
+            // An outlined button, drawn from the two tokens this screen has: task 10
+            // replaces it with the real component (states, ripple, pressed feedback).
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    height: 48px;
+                    width: 180px;
+                    background: Palette.background;
+                    border-width: 1px;
+                    border-color: Palette.on-background;
+                    accessible-role: button;
+                    accessible-label: root.share-log-label;
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: root.share-log-label;
+                        color: Palette.on-background;
+                        font-size: 16px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        // The button above carries the label; without this a screen reader
+                        // reads it twice.
+                        accessible-role: none;
+                    }
+
+                    TouchArea {
+                        clicked => {
+                            root.share-log();
+                        }
+                    }
+                }
+            }
         }
     }
 }

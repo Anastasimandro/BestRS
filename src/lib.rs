@@ -460,6 +460,38 @@ pub fn unix_secs() -> u64 {
     unix_ms() / 1000
 }
 
+/// Milliseconds since 1970 as `2026-12-01T12:34:56.789Z`: the stamp the Android log file
+/// puts on every line, since a shared log is read later and often somewhere else (the
+/// Android diagnostics in `android/diagnostics.rs` are its only caller). UTC, not the
+/// phone's zone: the reader's zone is not the one that was current when it was written.
+pub fn iso_utc(ms: u64) -> String {
+    let (days, within_day) = (ms / 1000 / 86_400, ms / 1000 % 86_400);
+    let (year, month, day) = civil_date(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        within_day / 3_600,
+        within_day % 3_600 / 60,
+        within_day % 60,
+        ms % 1000
+    )
+}
+
+/// The calendar date `days` after 1970-01-01, for [`iso_utc`]. Howard Hinnant's
+/// `civil_from_days`: count in eras of 400 years starting in March, so a leap day is the
+/// last day of the year and every 4/100/400 rule is already inside the era's length.
+fn civil_date(days: u64) -> (i64, u64, u64) {
+    let z = days + 719_468;
+    let (era, day_of_era) = (z / 146_097, z % 146_097);
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
+    let month = if march_month < 10 { march_month + 3 } else { march_month - 9 };
+    // January and February belong to the next year in a March-based count.
+    let year = year_of_era as i64 + (era * 400) as i64 + i64::from(month <= 2);
+    (year, month, day)
+}
+
 /// This run's window is a Wayland one (known before the window exists).
 pub fn wayland_window() -> bool {
     WAYLAND.get().is_some_and(|w| w.1)
@@ -551,7 +583,19 @@ fn data_dir() -> std::path::PathBuf {
 
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
-    use super::{saved_on, use_x11};
+    use super::{iso_utc, saved_on, use_x11};
+
+    #[test]
+    fn the_log_stamp_is_iso_utc_to_the_millisecond() {
+        assert_eq!(iso_utc(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso_utc(1_700_000_000_123), "2023-11-14T22:13:20.123Z");
+        // The day the port's tasks run on, so the format is checked against a real date.
+        assert_eq!(iso_utc(1_796_083_200_000), "2026-12-01T00:00:00.000Z");
+        // A leap day, and the millisecond either side of a year.
+        assert_eq!(iso_utc(1_709_208_000_000), "2024-02-29T12:00:00.000Z");
+        assert_eq!(iso_utc(1_798_761_599_999), "2026-12-31T23:59:59.999Z");
+        assert_eq!(iso_utc(1_798_761_600_000), "2027-01-01T00:00:00.000Z");
+    }
 
     #[test]
     fn an_x11_window_on_wayland_only_when_wanted() {

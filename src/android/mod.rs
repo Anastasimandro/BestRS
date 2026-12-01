@@ -4,6 +4,7 @@
 //!
 //! `platform` holds what the system hands Rust over JNI: the app's folders now; the
 //! controller, the image pipeline and the refresh-rate request arrive with their tasks
-//! (11 and 20/08).
+//! (11 and 20/08). `diagnostics` holds the log, the panic files and the share sheet (05).
 
+pub mod diagnostics;
 pub mod platform;

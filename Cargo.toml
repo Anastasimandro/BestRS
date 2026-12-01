@@ -134,11 +134,14 @@ uuid = { version = "1.27", features = ["v4"] }
 # OpenSSL, and the roots come from webpki-roots rather than a system store (05 §9).
 [target.'cfg(target_os = "android")'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
-# JNI for the startup path queries (platform.rs) and, later, the service contract
-# (02 §4). Both are already in the Android graph through Slint and android-activity;
-# naming them direct only records that we call them ourselves.
+# JNI for the startup path queries (platform.rs), the log's share sheet (diagnostics.rs)
+# and, later, the service contract (02 §4). Both are already in the Android graph through
+# Slint and android-activity; naming them direct only records that we call them ourselves.
 jni = "0.22"
 ndk-context = "0.1"
+# logcat, the console half of the diagnostics log (src/android/diagnostics.rs). Also
+# already in the Android graph; task 05 moved the edge here, where the logger lives.
+android_logger = "0.15"
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
