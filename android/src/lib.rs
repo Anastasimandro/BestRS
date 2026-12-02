@@ -113,6 +113,7 @@ fn android_main(app: slint::android::AndroidApp) {
             apply_theme(&window, &ytm_rs::android::theme::presets()[index], dark);
         });
         let weak = window.as_weak();
+        let selection = selection.clone();
         window.on_mode_toggle(move || {
             let Some(window) = weak.upgrade() else { return };
             let (index, dark) = selection.get();
