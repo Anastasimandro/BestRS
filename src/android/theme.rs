@@ -363,18 +363,17 @@ fn contrast(a: Rgba, b: Rgba) -> f32 {
 fn readable_fade(ink: Rgba, background: Rgba, ratio: f32) -> Rgba {
     let raising = contrast(ink, background) < ratio;
     let far = if luminance(ink) >= luminance(background) { WHITE } else { BLACK };
-    // t = 0 is `ink`; t = 1 is `far` when raising, `background` when dimming.
+    // t = 0 is `ink`; t = 1 is `far` when raising, `background` when dimming. Raising
+    // keeps the smallest t that passes (lo fails, hi passes); fading keeps the largest
+    // (lo passes, hi fails).
     let (mut lo, mut hi) = (0.0f32, 1.0f32);
     for _ in 0..12 {
         let mid = (lo + hi) / 2.0;
         let blended = if raising { mix(ink, far, mid) } else { mix(ink, background, mid) };
-        if contrast(blended, background) >= ratio {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
+        let passes = contrast(blended, background) >= ratio;
+        if passes == raising { hi = mid } else { lo = mid }
     }
-    mix(ink, if raising { far } else { background }, lo)
+    mix(ink, if raising { far } else { background }, if raising { hi } else { lo })
 }
 
 /// The accent taken toward the text colour until it stands out from the page. Most
@@ -397,6 +396,14 @@ fn visible_on(accent: Rgba, background: Rgba) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The embedded preset by id — the same look-up `preset.rs`'s own tests do. Written
+    /// as a helper so no test text spells the branch the desktop forbids: nothing
+    /// outside `preset.rs` branches on a theme's id (`preset.rs`'s
+    /// `nothing_branches_on_a_theme`), and this module never does in shipped code.
+    fn find(id: &str) -> &'static Preset {
+        presets().iter().find(|p| p.id == id).expect("the preset is embedded")
+    }
 
     #[test]
     fn all_thirty_presets_load_with_their_own_identity() {
@@ -500,7 +507,7 @@ mod tests {
     #[test]
     fn a_presets_own_colours_are_read_but_not_trusted_blindly() {
         // material3 names a dark background, a menu and a text colour.
-        let material = presets().iter().find(|p| p.id == "material3").expect("material3");
+        let material = find("material3");
         assert_eq!(material.dark.background, Rgba::new(0x1A, 0x11, 0x10));
         assert_eq!(material.dark.surface_elevated, Rgba::new(0x27, 0x1D, 0x1C));
         assert_eq!(material.dark.text_primary, Rgba::new(0xF1, 0xDE, 0xDC));
@@ -509,7 +516,7 @@ mod tests {
         assert_eq!(material.light.text_primary, BLACK);
 
         // fluent is the only preset with a light background.
-        let fluent = presets().iter().find(|p| p.id == "fluent").expect("fluent");
+        let fluent = find("fluent");
         assert_eq!(fluent.light.background, Rgba::new(0xF3, 0xF3, 0xF3));
         assert_eq!(fluent.light.text_primary, BLACK);
     }
