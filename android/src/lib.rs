@@ -100,24 +100,26 @@ fn android_main(app: slint::android::AndroidApp) {
     // builds never lay the switcher out and never wire it.
     #[cfg(debug_assertions)]
     {
-        // The picked preset and the mode, UI-thread only, so a Cell is enough.
+        // The picked preset and the mode, UI-thread only, so a Cell is enough. Each
+        // callback gets its own clone taken straight from `selection`, which itself
+        // never moves.
         let selection = std::rc::Rc::new(std::cell::Cell::new((start, system_dark)));
         window.set_debug_controls(true);
         let weak = window.as_weak();
-        let selection = selection.clone();
+        let next_selection = selection.clone();
         window.on_theme_next(move || {
             let Some(window) = weak.upgrade() else { return };
-            let (index, dark) = selection.get();
+            let (index, dark) = next_selection.get();
             let index = (index + 1) % ytm_rs::android::theme::presets().len();
-            selection.set((index, dark));
+            next_selection.set((index, dark));
             apply_theme(&window, &ytm_rs::android::theme::presets()[index], dark);
         });
         let weak = window.as_weak();
-        let selection = selection.clone();
+        let mode_selection = selection.clone();
         window.on_mode_toggle(move || {
             let Some(window) = weak.upgrade() else { return };
-            let (index, dark) = selection.get();
-            selection.set((index, !dark));
+            let (index, dark) = mode_selection.get();
+            mode_selection.set((index, !dark));
             apply_theme(&window, &ytm_rs::android::theme::presets()[index], !dark);
         });
     }
