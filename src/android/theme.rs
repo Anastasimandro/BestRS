@@ -403,7 +403,7 @@ mod tests {
         let presets = presets();
         assert_eq!(presets.len(), FILES.len(), "every embedded preset parses");
         assert_eq!(presets.len(), 30, "the 30 presets of 07 §7.1");
-        let mut ids: Vec<&str> = presets.iter().map(|p| p.id).collect();
+        let mut ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), 30, "no id repeats");
