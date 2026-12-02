@@ -1,6 +1,11 @@
 import { Palette } from "palette.slint";
 import { Typography } from "theme/typography.slint";
 
+// Re-exported so the generated Rust API carries the globals: android_main reaches
+// `window.global::<Palette>()` to write the tokens (07 §7.3). An import alone keeps
+// them inside the .slint world.
+export { Palette, Typography }
+
 // Task 00's only screen, which now carries task 05's way to get the log off the phone
 // and task 08's proof that the tokens reach the screen: in debug builds, two controls
 // that cycle the preset and flip light/dark, so a theme switch is seen live (07 §7.3).
