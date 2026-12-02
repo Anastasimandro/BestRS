@@ -13,6 +13,7 @@ ui-mode-light = Light
 ui-mode-dark = Dark
 ui-system = System
 ui-theme = Theme
+ui-theme-debug-next = Next theme
 ui-from-file = From file
 ui-automatic = Automatic
 window-system-titlebar = System's

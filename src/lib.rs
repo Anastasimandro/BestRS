@@ -17,6 +17,12 @@ mod fullscreen;
 /// The desktop never compiles this; `bestrs-android` reaches it as `ytm_rs::android`.
 #[cfg(target_os = "android")]
 pub mod android;
+/// The Android token catalogue (task 08). It is pure data — serde only, no JNI and no
+/// Slint — so it is compiled for the host as well and its tests run in the normal suite
+/// (02 §12); `src/android/mod.rs` re-exports it as `android::theme` for the port's paths.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/theme.rs"]
+pub mod android_theme;
 mod hls;
 mod proxy;
 #[cfg(not(target_os = "android"))]

@@ -1,12 +1,28 @@
 import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
 
-// Task 00's only screen, which now also carries task 05's way to get the log off the
-// phone. It is still not a product screen: the shell, the tokens and the real components
-// arrive with tasks 08-10, and the Settings entry that shares the log with it (task 17).
+// Task 00's only screen, which now carries task 05's way to get the log off the phone
+// and task 08's proof that the tokens reach the screen: in debug builds, two controls
+// that cycle the preset and flip light/dark, so a theme switch is seen live (07 §7.3).
+// It is still not a product screen: the shell and the real components arrive with
+// tasks 09-10, and the Settings entry that shares the log with it (task 17).
 export component MainWindow inherits Window {
-    // From Rust (tr! in src/android/diagnostics.rs): no English string lives in this file.
+    default-font-family: Typography.family;
+
+    // From Rust (tr! in the shared library): no English string lives in this file.
     in property <string> share-log-label;
+    // The theme switcher's strings: the "next theme" button's label, the current
+    // preset's name (the theme's own, like YouTube Music's titles — data, not ours)
+    // and the current mode's name.
+    in property <string> theme-next-label;
+    in property <string> theme-name-label;
+    in property <string> mode-name-label;
+    // Debug builds only: Rust sets this true, release never shows the switcher.
+    in property <bool> debug-controls: false;
+
     callback share-log();
+    callback theme-next();
+    callback mode-toggle();
 
     Rectangle {
         width: 100%;
@@ -19,27 +35,51 @@ export component MainWindow inherits Window {
             width: 100%;
             height: 100%;
             alignment: center;
-            spacing: 24px;
-            padding: 24px;
+            spacing: Palette.spacing-unit * 6;
+            padding: Palette.spacing-unit * 6;
 
             Text {
                 text: "BestRS";
-                color: Palette.on-background;
-                font-size: 32px;
+                color: Palette.text-primary;
+                font-size: Typography.large-title;
+                font-weight: Typography.large-title-weight;
                 horizontal-alignment: center;
             }
 
-            // An outlined button, drawn from the two tokens this screen has: task 10
-            // replaces it with the real component (states, ripple, pressed feedback).
-            HorizontalLayout {
-                alignment: center;
+            // What the tokens are right now, so the switcher's effect is legible on
+            // one screen: the preset's name in secondary, the mode under it.
+            if root.debug-controls: VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                horizontal-stretch: 0;
+
+                Text {
+                    text: root.theme-name-label;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.mode-name-label;
+                    color: Palette.text-tertiary;
+                    font-size: Typography.caption;
+                    horizontal-alignment: center;
+                }
+            }
+
+            // Two outlined buttons, drawn from the tokens: task 10 replaces them with
+            // the real components (states, ripple, pressed feedback).
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                horizontal-stretch: 0;
 
                 Rectangle {
                     height: 48px;
-                    width: 180px;
-                    background: Palette.background;
+                    width: 220px;
+                    background: Palette.surface;
                     border-width: 1px;
-                    border-color: Palette.on-background;
+                    border-color: Palette.separator;
+                    border-radius: Palette.radius-m;
                     accessible-role: button;
                     accessible-label: root.share-log-label;
 
@@ -47,18 +87,84 @@ export component MainWindow inherits Window {
                         width: 100%;
                         height: 100%;
                         text: root.share-log-label;
-                        color: Palette.on-background;
-                        font-size: 16px;
+                        color: Palette.text-primary;
+                        font-size: Typography.body;
+                        font-weight: Typography.body-weight;
                         horizontal-alignment: center;
                         vertical-alignment: center;
-                        // The button above carries the label; without this a screen reader
-                        // reads it twice.
+                        // The button above carries the label; without this a screen
+                        // reader reads it twice.
                         accessible-role: none;
                     }
 
                     TouchArea {
                         clicked => {
                             root.share-log();
+                        }
+                    }
+                }
+
+                // The switcher, debug builds only (07 §7.3's proof while there is no
+                // Settings screen yet): one button cycles the preset list, the other
+                // flips the mode. Release builds never set debug-controls, so neither
+                // is laid out there.
+                if root.debug-controls: HorizontalLayout {
+                    alignment: center;
+                    spacing: Palette.spacing-unit * 3;
+
+                    Rectangle {
+                        height: 48px;
+                        width: 140px;
+                        background: Palette.surface;
+                        border-width: 1px;
+                        border-color: Palette.separator;
+                        border-radius: Palette.radius-m;
+                        accessible-role: button;
+                        accessible-label: root.theme-next-label;
+
+                        Text {
+                            width: 100%;
+                            height: 100%;
+                            text: root.theme-next-label;
+                            color: Palette.text-primary;
+                            font-size: Typography.footnote;
+                            font-weight: Typography.footnote-weight;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+
+                        TouchArea {
+                            clicked => {
+                                root.theme-next();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 48px;
+                        width: 140px;
+                        background: Palette.control-fill;
+                        border-radius: Palette.radius-m;
+                        accessible-role: button;
+                        accessible-label: root.mode-name-label;
+
+                        Text {
+                            width: 100%;
+                            height: 100%;
+                            text: root.mode-name-label;
+                            color: Palette.accent;
+                            font-size: Typography.footnote;
+                            font-weight: Typography.footnote-weight;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+
+                        TouchArea {
+                            clicked => {
+                                root.mode-toggle();
+                            }
                         }
                     }
                 }

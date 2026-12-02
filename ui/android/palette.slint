@@ -1,7 +1,33 @@
-// The smallest palette the smoke screen needs. Task 08 replaces these two tokens with
-// the full Apple Music token set; keeping the screen on a Palette from the start means
-// no literal colours enter the .slint files.
+// The design tokens (07 §2.1). Every colour a screen draws with goes through this
+// global; a literal colour in a component is a bug (07 §7.4). Rust writes the colours
+// at startup and on every theme switch (07 §7.3); the defaults below are Apple Music
+// dark (07 §2.2), so the first frame is themed before Rust's values land. The measures
+// do not vary with a theme or a mode, so they live here as defaults and Rust leaves
+// them alone.
+
 export global Palette {
-    out property <color> background: #000000;
-    out property <color> on-background: #ffffff;
+    in-out property <color> accent: #FA2D48;
+    in-out property <color> accent-pressed: #D4263D;
+    in-out property <color> background: #000000;
+    in-out property <color> surface: #1C1C1E;
+    in-out property <color> surface-elevated: #2C2C2E;
+    in-out property <color> text-primary: #ffffff;
+    in-out property <color> text-secondary: #8E8E93;
+    in-out property <color> text-tertiary: #636366;
+    in-out property <color> separator: #38383A;
+    in-out property <color> control-fill: #ffffff1a;
+
+    in-out property <length> radius-s: 8px;
+    in-out property <length> radius-m: 12px;
+    in-out property <length> radius-l: 16px;
+    in-out property <length> radius-xl: 24px;
+    in-out property <length> spacing-unit: 4px;
+
+    // Bumped by Rust on every theme change (07 §7.3). A subtree drawn into an
+    // offscreen buffer would keep its old colours after a switch, so any
+    // `Layer.cache-rendering-hint` must be written as
+    // `cache-rendering-hint: Palette.theme-generation >= 0;`: the binding depends on
+    // this property, and changing it re-renders the cached subtree on the next frame
+    // even though the bool itself stays true.
+    in-out property <int> theme-generation: 0;
 }

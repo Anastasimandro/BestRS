@@ -614,3 +614,35 @@ pub fn network_self_check(backend: &Backend) {
         backend.network_self_check();
     }
 }
+
+/// The UI configuration the tokens need (task 08): whether the system is in night mode
+/// and the user's text scale, read once over JNI at startup like the folders (02 §5).
+/// No JNI per frame and no read per theme switch (02 §4): the mode is the one the
+/// system had at launch, and a later change applies from the next start, as on the
+/// desktop. A failed read is logged, not fatal: the app starts light, at scale 1.
+pub fn ui_configuration() -> (bool, f32) {
+    let read = with_app(|env, app| {
+        let resources = env
+            .call_method(app, jni::jni_str!("getResources"), jni::jni_sig!("()Landroid/content/res/Resources;"), &[])?
+            .l()?;
+        let config = env
+            .call_method(&resources, jni::jni_str!("getConfiguration"), jni::jni_sig!("()Landroid/content/res/Configuration;"), &[])?
+            .l()?;
+        let ui_mode = env.get_field(&config, jni::jni_str!("uiMode"), jni::jni_sig!("I"))?.i()?;
+        let font_scale = env.get_field(&config, jni::jni_str!("fontScale"), jni::jni_sig!("F"))?.f()?;
+        Ok((ui_mode, font_scale))
+    });
+    match read {
+        Ok((ui_mode, font_scale)) => {
+            // UI_MODE_NIGHT_MASK is 0x30 and UI_MODE_NIGHT_YES is 0x20
+            // (android.content.res.Configuration).
+            let dark = ui_mode & 0x30 == 0x20;
+            log::info!("platform: night mode {}, fontScale {font_scale}", if dark { "yes" } else { "no" });
+            (dark, if font_scale > 0.0 { font_scale } else { 1.0 })
+        }
+        Err(e) => {
+            log::error!("platform: reading the UI configuration over JNI failed: {e:#}");
+            (false, 1.0)
+        }
+    }
+}

@@ -3,9 +3,14 @@ fn main() {
         std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let main_slint = manifest_dir.join("../ui/android/main.slint");
     let palette_slint = manifest_dir.join("../ui/android/palette.slint");
+    let theme_dir = manifest_dir.join("../ui/android/theme");
+    let fonts_dir = manifest_dir.join("../assets/fonts");
 
     println!("cargo:rerun-if-changed={}", main_slint.display());
     println!("cargo:rerun-if-changed={}", palette_slint.display());
+    // The typography global and the Inter cuts it embed (task 08).
+    println!("cargo:rerun-if-changed={}", theme_dir.display());
+    println!("cargo:rerun-if-changed={}", fonts_dir.display());
 
     // 16 KB page sizes are required by Android 15+ and by Google Play. The NDK r27
     // still defaults to 4 KB, so ask the linker explicitly.

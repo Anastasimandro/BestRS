@@ -2,9 +2,15 @@
 //! declared with `#[cfg(target_os = "android")]` in `lib.rs`, and the `bestrs-android`
 //! crate reaches it as `ytm_rs::android::…` (02 §1).
 //!
-//! `platform` holds what the system hands Rust over JNI: the app's folders now; the
-//! controller, the image pipeline and the refresh-rate request arrive with their tasks
-//! (11 and 20/08). `diagnostics` holds the log, the panic files and the share sheet (05).
+//! `platform` holds what the system hands Rust over JNI: the app's folders (03), the UI
+//! configuration the token system needs (08), the wake lock and the network (06-07).
+//! `diagnostics` holds the log, the panic files and the share sheet (05). The controller
+//! and the image pipeline arrive with their tasks (11).
 
 pub mod diagnostics;
 pub mod platform;
+
+/// The token catalogue (task 08). The file lives in `src/android/` but is declared in
+/// `lib.rs` for the host too, so its tests run in `cargo test`; this re-export keeps the
+/// `android::theme` path the rest of the port uses.
+pub use crate::android_theme as theme;

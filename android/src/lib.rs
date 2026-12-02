@@ -82,7 +82,75 @@ fn android_main(app: slint::android::AndroidApp) {
     // library rather than from a literal here (CONTRIBUTING: text goes through locales).
     window.set_share_log_label(ytm_rs::android::diagnostics::share_label().into());
     window.on_share_log(ytm_rs::android::diagnostics::share_log);
+
+    // Task 08: the tokens. The system's night mode and text scale are read once over
+    // JNI (02 §4, like the folders), the catalogue is the 30 presets of
+    // assets/themes/presets embedded in the shared library, and Apple Music is what the
+    // app starts on (07 §2.2). From the first frame the screen is fully themed; a
+    // switch runs through apply_theme below.
+    let (system_dark, font_scale) = ytm_rs::android::platform::ui_configuration();
+    let presets = ytm_rs::android::theme::presets();
+    let start = presets.iter().position(|p| p.id == ytm_rs::android::theme::DEFAULT_ID).unwrap_or(0);
+    apply_theme(&window, &presets[start], system_dark);
+    window.global::<Typography>().set_font_scale(font_scale);
+
+    // Task 08's on-device proof, debug builds only (the same idea as tasks 04-07): the
+    // switcher on the screen cycles the preset list and flips light/dark, so a theme
+    // switch is seen live while there is no Settings screen yet (07 §7.3). Release
+    // builds never lay the switcher out and never wire it.
+    #[cfg(debug_assertions)]
+    {
+        // The picked preset and the mode, UI-thread only, so a Cell is enough.
+        let selection = std::rc::Rc::new(std::cell::Cell::new((start, system_dark)));
+        window.set_debug_controls(true);
+        let weak = window.as_weak();
+        let selection = selection.clone();
+        window.on_theme_next(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let (index, dark) = selection.get();
+            let index = (index + 1) % ytm_rs::android::theme::presets().len();
+            selection.set((index, dark));
+            apply_theme(&window, &ytm_rs::android::theme::presets()[index], dark);
+        });
+        let weak = window.as_weak();
+        window.on_mode_toggle(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let (index, dark) = selection.get();
+            selection.set((index, !dark));
+            apply_theme(&window, &ytm_rs::android::theme::presets()[index], !dark);
+        });
+    }
+
     if let Err(error) = window.run() {
         log::error!("Slint event loop failed: {error}");
     }
+}
+
+/// Writes one preset's tokens for one mode into the `Palette` global (07 §7.3): the
+/// loader in the shared library derived them, Rust mutates the properties, and Slint
+/// repaints in one frame. The measures (radii, spacing) stay at the global's defaults:
+/// no theme changes them (07 §2.1).
+fn apply_theme(window: &MainWindow, preset: &ytm_rs::android::theme::Preset, dark: bool) {
+    let tokens = preset.tokens(dark);
+    let argb = |c: ytm_rs::android::theme::Rgba| slint::Color::from_argb_encoded(c.argb());
+    let palette = window.global::<Palette>();
+    palette.set_accent(argb(tokens.accent));
+    palette.set_accent_pressed(argb(tokens.accent_pressed));
+    palette.set_background(argb(tokens.background));
+    palette.set_surface(argb(tokens.surface));
+    palette.set_surface_elevated(argb(tokens.surface_elevated));
+    palette.set_text_primary(argb(tokens.text_primary));
+    palette.set_text_secondary(argb(tokens.text_secondary));
+    palette.set_text_tertiary(argb(tokens.text_tertiary));
+    palette.set_separator(argb(tokens.separator));
+    palette.set_control_fill(argb(tokens.control_fill));
+    // 07 §7.3's invalidate_themed_caches: a subtree drawn into an offscreen buffer
+    // binds its cache-rendering-hint to Palette.theme-generation, so bumping it drops
+    // every stale bitmap on the next frame.
+    palette.set_theme_generation(palette.get_theme_generation() + 1);
+    // The switcher's labels follow the theme; release builds hide them with it.
+    let (next, name, mode) = ytm_rs::android::theme::debug_labels(&preset.name, dark);
+    window.set_theme_next_label(next.into());
+    window.set_theme_name_label(name.into());
+    window.set_mode_name_label(mode.into());
 }
