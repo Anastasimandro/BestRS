@@ -22,7 +22,7 @@ use crate::{innertube, jsc, webmusic, ytm, ytmapi};
 #[cfg(not(target_os = "android"))]
 use crate::ytdlp;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct UnlikeVersions {
     /// The known music videos that Liked Music lists as their audio versions.
     pub stand_ins: HashMap<String, String>,
@@ -30,6 +30,9 @@ pub struct UnlikeVersions {
     pub keep: HashSet<String>,
 }
 
+/// A request from the UI. Cloned by the Android retry (task 07), which is why every field
+/// is cloneable; the clone is per attempt, never per frame.
+#[derive(Clone)]
 pub enum Req {
     /// Home feed, optionally filtered by a mood chip's params.
     Home(Option<String>),
@@ -877,6 +880,54 @@ const EARLY_VIDEO_AFTER: std::time::Duration = std::time::Duration::from_millis(
 /// A prefetch has until the song before it ends.
 const PREFETCH_SONG_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Task 07, Android only: how long a request waits for the phone's connection before it
+/// tries anyway. It covers Wi-Fi handing over to mobile data; a phone in airplane mode
+/// says so after this instead of looking stuck.
+#[cfg(target_os = "android")]
+const OFFLINE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a connection that failed waits for a usable (validated) network before a retry.
+#[cfg(target_os = "android")]
+const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// A connection that never opened is retried twice (see `handle_with_network`): the first
+/// one covers a radio that is still waking, the second a DNS resolver that isn't ready yet.
+#[cfg(target_os = "android")]
+const CONNECT_TRIES: u8 = 2;
+/// The pause before a retry. A radio that has just come back needs a moment: Android says
+/// the network is up before its DNS answers, and retrying at once fails again.
+#[cfg(target_os = "android")]
+const CONNECT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Waits until the phone says it is online and Android has validated it (a network that
+/// reaches the internet), or `limit` runs out. Polls the flags (plain atomic reads)
+/// instead of sleeping the whole time: a network that comes back in 300 ms shouldn't keep
+/// a request waiting the full timeout. If the limit passes on an unvalidated network, it
+/// returns `true` anyway: a captive portal never validates, and its error is clearer than
+/// a timeout here.
+#[cfg(target_os = "android")]
+async fn wait_online(limit: std::time::Duration) -> bool {
+    use std::time::Instant;
+    let deadline = Instant::now() + limit;
+    loop {
+        let online = crate::android::platform::network_online();
+        if online && crate::android::platform::network_validated() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return online;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+/// Whether the failure is "the connection never opened": DNS, TCP/TLS setup, or a client
+/// that gave up before sending. Those are safe to retry, because nothing reached the
+/// server; a failure after a request was sent might have had an effect. `reqwest::Error`
+/// is looked for anywhere in the chain, since `ytmapi` wraps it in context.
+#[cfg(target_os = "android")]
+fn is_connect_error(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| cause.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect))
+}
+
 #[derive(Clone)]
 pub struct Backend {
     rt: Arc<Runtime>,
@@ -1044,6 +1095,24 @@ impl Backend {
         crate::proxy::http()
     }
 
+    /// Debug builds only (every CI artifact is one): proves the phone's network path on
+    /// the device while there is still no page to load (the UI comes with tasks 11-12).
+    /// One Home request through the same wait-and-retry wrapper a real page uses, logged
+    /// from start to end; `android::platform::network_self_check` runs it from a marker.
+    #[cfg(all(target_os = "android", debug_assertions))]
+    pub fn network_self_check(&self) {
+        let this = self.clone();
+        self.rt.spawn(async move {
+            let t0 = std::time::Instant::now();
+            log::info!("network: self-check asking for Home (online {})", crate::android::platform::network_online());
+            match this.handle_with_network(Req::Home(None)).await {
+                Ok(Some(Resp::Home(page))) => log::info!("network: self-check got Home with {} shelves in {:?}", page.shelves.len(), t0.elapsed()),
+                Ok(_) => log::warn!("network: self-check got an answer that wasn't Home"),
+                Err(e) => log::warn!("network: self-check failed after {:?}: {e:#}", t0.elapsed()),
+            }
+        });
+    }
+
     pub fn spawn<F: Future<Output = ()> + Send + 'static>(&self, f: F) {
         self.rt.spawn(f);
     }
@@ -1125,11 +1194,84 @@ impl Backend {
         }
     }
 
+    /// Applies a request and turns a failure into the answer the UI shows: the error
+    /// snackbar, or nothing for a background request (its failure is logged).
     async fn handle(&self, req: Req) -> Option<Resp> {
+        let (what, quiet) = (req.name(), req.quiet());
+        match self.handle_with_network(req).await {
+            Ok(resp) => resp,
+            Err(e) => {
+                log::warn!("{what} failed: {e:#}");
+                (!quiet).then(|| Resp::Error(crate::tr!("backend-error", operation = what, error = e.to_string())))
+            }
+        }
+    }
+
+    /// `handle_inner`, giving the phone's network a moment when it is gone or a connection
+    /// cannot be opened (task 07). The desktop keeps its single attempt; nothing about it
+    /// changes, so it just runs the request.
+    #[cfg(not(target_os = "android"))]
+    async fn handle_with_network(&self, req: Req) -> anyhow::Result<Option<Resp>> {
+        self.handle_inner(req).await
+    }
+
+    /// Android's version: a phone's radio drops for a second when Wi-Fi hands over to
+    /// mobile data, and every request would otherwise show that as an error.
+    #[cfg(target_os = "android")]
+    async fn handle_with_network(&self, req: Req) -> anyhow::Result<Option<Resp>> {
+        let what = req.name();
+        if !crate::android::platform::network_online() {
+            log::info!("network: {what} waits up to {} s for a connection", OFFLINE_WAIT.as_secs());
+            if !wait_online(OFFLINE_WAIT).await {
+                log::warn!("network: still offline; {what} will fail");
+            }
+        }
+        // Whether this request started with no connection: a failure then is the known
+        // state, not a handover, so it is reported without another wait (see below).
+        let offline_at_start = !crate::android::platform::network_online();
+        let mut attempt = 0u8;
+        loop {
+            match self.handle_inner(req.clone()).await {
+                // A connection that never opened sent nothing, so sending the request
+                // again cannot repeat an effect (a timeout might: the server may have
+                // acted). Two tries: one for a radio that is still waking, one for DNS.
+                Err(e) if attempt < CONNECT_TRIES && is_connect_error(&e) => {
+                    attempt += 1;
+                    if offline_at_start && !crate::android::platform::network_online() {
+                        log::warn!("network: still offline; {what} fails without a retry");
+                        return Err(e);
+                    }
+                    log::info!(
+                        "network: {what} couldn't connect ({e}); waiting up to {} s for a usable network before try {}",
+                        CONNECT_WAIT.as_secs(),
+                        attempt + 1
+                    );
+                    // `wait_online` also waits for Android to validate the network: it
+                    // reports one before its DNS answers, and a retry in between fails to
+                    // resolve. While offline it returns false and there is nothing to retry.
+                    if !wait_online(CONNECT_WAIT).await {
+                        log::warn!("network: still offline; {what} fails without a retry");
+                        return Err(e);
+                    }
+                    tokio::time::sleep(CONNECT_BACKOFF).await;
+                }
+                r => {
+                    if attempt > 0 && r.is_ok() {
+                        log::info!("network: {what} went through on try {}", attempt + 1);
+                    }
+                    return r;
+                }
+            }
+        }
+    }
+
+    /// The request itself (the big match), without mapping its error: the caller decides
+    /// whether it becomes a snackbar, a retry, or both.
+    async fn handle_inner(&self, req: Req) -> anyhow::Result<Option<Resp>> {
         let api = &*self.api;
         // Personalised pages ask as the account when signed in, like music.youtube.com.
         let me = self.is_logged_in();
-        let (what, quiet) = (req.name(), req.quiet());
+        let what = req.name();
         let res: anyhow::Result<Option<Resp>> = async {
             Ok(Some(match req {
                 Req::Home(params) => Resp::Home(ytm::home(api, params.as_deref(), me).await?),
@@ -1460,10 +1602,7 @@ impl Backend {
             }))
         }
         .await;
-        res.unwrap_or_else(|e| {
-            log::warn!("{what} failed: {e:#}");
-            (!quiet).then(|| Resp::Error(crate::tr!("backend-error", operation = what, error = e.to_string())))
-        })
+        res
     }
 
     /// Explore: the charts, new albums by charting artists or the listener's own, and

@@ -1939,6 +1939,7 @@ pub struct Collaboration {
     revoke: Option<Value>,
 }
 
+#[derive(Clone)]
 pub enum CollabChange {
     Collaborate(bool),
     AllowNew(bool),

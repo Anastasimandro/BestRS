@@ -40,6 +40,20 @@ fn android_main(app: slint::android::AndroidApp) {
     #[cfg(debug_assertions)]
     ytm_rs::android::platform::audio_self_check(_audio);
 
+    // Task 07: the network. The proxy setting is settled first (always direct on Android:
+    // there is no proxy screen, and the system one doesn't reach rustls), then the
+    // watcher that says whether the phone is online, then the runtime every request runs
+    // on. The controller (task 11) takes the backend from `start_backend`; until then its
+    // answers are logged, which is the on-device proof for this task.
+    ytm_rs::android::platform::start_network();
+    if let Some(_backend) = ytm_rs::android::platform::start_backend(_audio) {
+        // Only when `adb shell run-as io.bestrs touch files/network-self-check` asked:
+        // one Home request through the real wait-and-retry path, from start to end
+        // (`adb logcat -s bestrs`). Debug builds only, never in release.
+        #[cfg(debug_assertions)]
+        ytm_rs::android::platform::network_self_check(_backend);
+    }
+
     // Task 04's on-device proof, until login (task 23) gives the vault a real user:
     // plants, reads back, then deletes a probe secret, so `adb logcat -s bestrs` and
     // `run-as io.bestrs ls -l no_backup/session` show the file-backed session working.

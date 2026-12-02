@@ -11,14 +11,15 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, unbounded};
-use jni::objects::{Global, JObject};
+use jni::objects::{Global, JObject, JObjectArray};
 use jni::JValue;
 
 use crate::audio::{AudioEvent, AudioHandle};
+use crate::backend::{Backend, Resp};
 
 static FILES_DIR: OnceLock<PathBuf> = OnceLock::new();
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -410,5 +411,206 @@ fn set_awake(want: bool) -> bool {
             log::warn!("awake: couldn't {} the wake lock: {e:#}", if want { "acquire" } else { "release" });
             false
         }
+    }
+}
+
+// --- Network (task 07) ---
+
+/// Whether the phone has a network right now (`ConnectivityManager`). Starts true: before
+/// the first read the honest assumption is that a request may work, and it fails on its
+/// own if it doesn't.
+static ONLINE: AtomicBool = AtomicBool::new(true);
+
+/// Whether Android proved that network reaches the internet. A network says it has
+/// `INTERNET` before its DNS answers, so a request started in between fails to resolve;
+/// the request wrapper waits for this before retrying (task 07).
+static VALIDATED: AtomicBool = AtomicBool::new(true);
+
+/// How often the connection is read. A poll is four JNI calls (never per frame, 02 §4):
+/// fast enough that Wi-Fi handing over to mobile data is seen while a request waits, slow
+/// enough to cost nothing. Android's `NetworkCallback` would push the change instead, but
+/// that needs a Kotlin object implementing a Java interface; the playback service (task
+/// 22) is where Kotlin takes the network side over if it ever needs to.
+const NETWORK_POLL: Duration = Duration::from_secs(2);
+
+/// The app's network side, started once from `android_main` (task 07): the proxy setting
+/// is settled (always direct on Android) before the shared client is built, and the
+/// watcher keeps [`network_online`] current so requests know when to wait.
+pub fn start_network() {
+    crate::proxy::init(data_dir());
+    watch_network();
+}
+
+/// Plain memory reads, safe to call from anywhere (the backend's runtime asks before
+/// every request, and while waiting for one).
+pub fn network_online() -> bool {
+    ONLINE.load(Ordering::Relaxed)
+}
+
+/// Whether that network is proven to reach the internet (see [`VALIDATED`]).
+pub fn network_validated() -> bool {
+    VALIDATED.load(Ordering::Relaxed)
+}
+
+/// Keeps [`ONLINE`] in step with the phone and logs every change: the on-device evidence
+/// for task 07 is this line going away and coming back when the radio is turned off and on.
+fn watch_network() {
+    let spawned = std::thread::Builder::new().name("network".into()).spawn(|| {
+        let mut online = ONLINE.load(Ordering::Relaxed);
+        // When the connection went away, so the line that brings it back can say for how long.
+        let mut gone_since: Option<Instant> = None;
+        let mut announced = false;
+        // A query that fails keeps the last state (see below); say so once, not every poll.
+        let mut reported_error = false;
+        loop {
+            match network_state() {
+                Ok((up, validated)) => {
+                    reported_error = false;
+                    if !announced {
+                        announced = true;
+                        log::info!("network: {} at launch ({})", if up { "online" } else { "offline" }, if validated { "validated" } else { "not validated" });
+                    }
+                    // Validation can arrive after the network does: a retry waits for it
+                    // (task 07), so say when it happens.
+                    let ready = up && validated;
+                    if ready && !VALIDATED.swap(ready, Ordering::Relaxed) {
+                        log::info!("network: validated (the internet is reachable)");
+                    }
+                    if !ready {
+                        VALIDATED.store(false, Ordering::Relaxed);
+                    }
+                    if up != online {
+                        online = up;
+                        ONLINE.store(up, Ordering::Relaxed);
+                        if up {
+                            let away = gone_since.take().map(|t| t.elapsed().as_secs_f32());
+                            match away {
+                                Some(secs) => log::info!("network: back online after {secs:.0} s ({})", if validated { "validated" } else { "not validated" }),
+                                None => log::info!("network: online ({})", if validated { "validated" } else { "not validated" }),
+                            }
+                        } else {
+                            gone_since = Some(Instant::now());
+                            log::warn!("network: offline");
+                        }
+                    }
+                }
+                Err(e) => {
+                    // A failed query is not a reason to tell every request the phone is
+                    // offline: the system may be between networks, or the query may be
+                    // wrong. Keep the last state and say it once.
+                    if !reported_error {
+                        reported_error = true;
+                        log::warn!("network: couldn't ask Android about the connection: {e:#}");
+                    }
+                }
+            }
+            std::thread::sleep(NETWORK_POLL);
+        }
+    });
+    if spawned.is_err() {
+        log::warn!("network: couldn't spawn the watcher thread");
+    }
+}
+
+/// The device's connection as `ConnectivityManager` sees it: `(online, validated)`. Online
+/// means any network the system knows about claims `NET_CAPABILITY_INTERNET`; validated
+/// means Android proved it reaches the internet, so a captive portal doesn't count (it
+/// reports not validated and a request through it fails on its own).
+///
+/// It asks for every network, not `getActiveNetwork`: that one is the default network *of
+/// the calling app*, and on this ROM it comes back empty when the app is backgrounded with
+/// the screen off even though the same UID can still reach the internet (task 06's wake
+/// lock and task 22's service keep playback going there). A device-wide answer is the one
+/// that matches what a request can actually do.
+fn network_state() -> Result<(bool, bool), jni::errors::Error> {
+    with_app(|env, app| {
+        let kind = env.new_string("connectivity")?;
+        let manager = env.call_method(app, jni::jni_str!("getSystemService"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[JValue::from(&kind)])?.l()?;
+        if manager.as_raw().is_null() {
+            return Ok((false, false));
+        }
+        let networks = env.call_method(&manager, jni::jni_str!("getAllNetworks"), jni::jni_sig!("()[Landroid/net/Network;"), &[])?.l()?;
+        if networks.as_raw().is_null() {
+            return Ok((false, false));
+        }
+        let networks = env.cast_local::<JObjectArray>(networks)?;
+        let (mut internet, mut validated) = (false, false);
+        for i in 0..networks.len(env)? {
+            let network = networks.get_element(env, i)?;
+            if network.as_raw().is_null() {
+                continue;
+            }
+            let caps = env.call_method(&manager, jni::jni_str!("getNetworkCapabilities"), jni::jni_sig!("(Landroid/net/Network;)Landroid/net/NetworkCapabilities;"), &[JValue::from(&network)])?.l()?;
+            if caps.as_raw().is_null() {
+                continue;
+            }
+            // NET_CAPABILITY_INTERNET = 12; NET_CAPABILITY_VALIDATED = 16.
+            if env.call_method(&caps, jni::jni_str!("hasCapability"), jni::jni_sig!("(I)Z"), &[JValue::Int(12)])?.z()? {
+                internet = true;
+                if env.call_method(&caps, jni::jni_str!("hasCapability"), jni::jni_sig!("(I)Z"), &[JValue::Int(16)])?.z()? {
+                    validated = true;
+                }
+            }
+        }
+        Ok((internet, validated))
+    })
+}
+
+/// The network backend, spawned once: the tokio runtime and API client every page, the
+/// stream resolver and the downloads use (02 §5). In a static for the same reason as the
+/// audio engine: its runtime ends when its last handle drops, and the controller (task 11)
+/// will take a clone from here instead of owning the only one.
+pub fn start_backend(audio: &AudioHandle) -> Option<&'static Backend> {
+    static BACKEND: OnceLock<Option<Backend>> = OnceLock::new();
+    BACKEND
+        .get_or_init(|| {
+            let (tx, rx) = unbounded();
+            // The wake hook is the desktop's (it keeps the machine from sleeping while a
+            // song plays); Android holds a wake lock instead (`platform::watch_awake`).
+            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+            match Backend::new(data_dir().to_path_buf(), tx, audio.clone(), wake) {
+                Ok(backend) => {
+                    log_responses(rx);
+                    log::info!("backend: network runtime ready, waiting for requests");
+                    Some(backend)
+                }
+                Err(e) => {
+                    log::error!("backend: couldn't start the network runtime: {e:#}");
+                    None
+                }
+            }
+        })
+        .as_ref()
+}
+
+/// Logs what comes back until the controller (task 11) takes the channel: with no page to
+/// load yet, the log is the only consumer, and it is how a request's outcome on the phone
+/// is seen. It also keeps the channel from filling up.
+fn log_responses(rx: Receiver<Resp>) {
+    let spawned = std::thread::Builder::new().name("resp-log".into()).spawn(move || {
+        while let Ok(resp) = rx.recv() {
+            match resp {
+                Resp::Error(message) => log::warn!("backend: error: {message}"),
+                Resp::Home(page) => log::info!("backend: Home: {} shelves", page.shelves.len()),
+                Resp::Search(found) => log::info!("backend: search \"{}\": {} songs", found.query, found.tracks.len()),
+                _ => log::debug!("backend: an answer arrived"),
+            }
+        }
+    });
+    if spawned.is_err() {
+        log::warn!("backend: couldn't spawn the response log thread");
+    }
+}
+
+/// Debug builds only, the same marker idea as tasks 04-05: `adb shell run-as io.bestrs
+/// touch files/network-self-check` makes the next launch ask for Home through the real
+/// request path, so loss, waiting and recovery are visible in `logcat -s bestrs` while
+/// there is still no page to load. The marker is removed first, so only that launch asks.
+#[cfg(debug_assertions)]
+pub fn network_self_check(backend: &Backend) {
+    let marker = data_dir().join("network-self-check");
+    if marker.exists() {
+        let _ = std::fs::remove_file(&marker);
+        backend.network_self_check();
     }
 }
