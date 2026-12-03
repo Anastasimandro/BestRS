@@ -83,6 +83,15 @@ export component Shell inherits FocusScope {
     // android-activity's callback_on_back_invoked). Tasks 12+ will let the pages
     // intercept first through this same path, the focused child deciding before this
     // scope.
+    // Key events only reach the focused item and its ancestors (i-slint-core's
+    // dispatch_key_event), and nothing in the shell takes focus on its own: without
+    // this the Back pair the backend dispatches would go nowhere and the activity
+    // would finish even with pages on the stack. Nothing else here is focusable, so
+    // the scope keeps it across taps and tab switches.
+    init => {
+        root.focus();
+    }
+
     key-pressed(e) => {
         if (e.text == Key.Back) {
             if (Nav.stack-depth > 0) {
