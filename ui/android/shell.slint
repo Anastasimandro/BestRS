@@ -81,35 +81,43 @@ export component Shell inherits FocusScope {
 
     // The system Back, delivered as Key.Back on every API level (34+ through the
     // OnBackInvokedCallback, earlier through the key stream — both mapped by the
-    // backend): if there is a page to pop, pop it and accept; at the tab root reject,
-    // which keeps the legacy behaviour of the activity closing (i-slint-backend-
-    // android-activity's callback_on_back_invoked). Tasks 12+ will let the pages
-    // intercept first through this same path, the focused child deciding before this
-    // scope.
+    // backend). A page to pop is popped and both halves of the key are consumed; at the
+    // tab root both are rejected, which is the backend's cue to finish the activity.
+    // Tasks 12+ will let the pages intercept first through this same path, the focused
+    // child deciding before this scope.
     // Key events only reach the focused item and its ancestors (i-slint-core's
     // dispatch_key_event), and nothing in the shell takes focus on its own: without
     // this the Back pair the backend dispatches would go nowhere and the activity
-    // would finish even with pages on the stack. Nothing else here is focusable, so
-    // the scope keeps it across taps and tab switches.
+    // would finish even with pages on the stack. Nothing here takes focus away from
+    // the scope for good, so it keeps it across taps and tab switches.
+    in-out property <bool> back-consumed: false;
     init => {
         root.focus();
-    }
-
-    // TEMP probe (task 09 verification): red when the shell has focus, grey when it
-    // does not. Remove before the task is closed.
-    Rectangle {
-        x: root.safe-left + 4px;
-        y: root.safe-top + 4px;
-        width: 12px;
-        height: 12px;
-        background: root.has-focus ? Palette.accent : Palette.text-tertiary;
-        accessible-role: none;
     }
 
     key-pressed(e) => {
         if (e.text == Key.Back) {
             if (Nav.stack-depth > 0) {
                 Nav.pop();
+                root.back-consumed = true;
+                return accept;
+            }
+            root.back-consumed = false;
+            return reject;
+        }
+        return reject;
+    }
+
+    // Back reaches the app twice: GameActivity hands the key's DOWN to the shell and,
+    // if the UP goes unhandled, the framework invokes the OnBackInvokedCallback that
+    // the backend registered (a second press+release pair). Rejecting the UP after a
+    // pop opened that second path, which found the stack empty and finished the
+    // activity. Consuming the UP that pairs with an accepted DOWN keeps the pop and
+    // the activity; at the root both stay rejected, so the system closes it as usual.
+    key-released(e) => {
+        if (e.text == Key.Back) {
+            if (root.back-consumed) {
+                root.back-consumed = false;
                 return accept;
             }
             return reject;
