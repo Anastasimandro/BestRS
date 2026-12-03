@@ -90,37 +90,51 @@ export component Shell inherits FocusScope {
     // this the Back pair the backend dispatches would go nowhere and the activity
     // would finish even with pages on the stack. Nothing here takes focus away from
     // the scope for good, so it keeps it across taps and tab switches.
+    //
+    // One Back arrives twice: measured on the device, the activity's key stream and the
+    // framework's OnBackInvokedCallback each deliver their own press+release pair, so a
+    // single press would otherwise pop two pages and, from the last page, finish the
+    // activity (reject at the root is what closes the app). The first pair of a burst
+    // is applied and both pairs are then consumed, until the burst's window lapses.
+    // The window is wide enough for the duplicate, which lands within milliseconds, and
+    // far shorter than any second, deliberate Back.
     in-out property <bool> back-consumed: false;
+    // A one-shot: it runs while a burst is being consumed and clears itself when it
+    // lapses. `restart()` would not do - it only restarts an already running timer.
+    backguard := Timer {
+        interval: 100ms;
+        running: root.back-consumed;
+        triggered => {
+            root.back-consumed = false;
+        }
+    }
     init => {
         root.focus();
     }
 
     key-pressed(e) => {
         if (e.text == Key.Back) {
+            // The duplicate half of a Back already handled in this burst: consumed, and
+            // deliberately not applied a second time, or one Back would pop two pages.
+            if (root.back-consumed) {
+                return accept;
+            }
             if (Nav.stack-depth > 0) {
                 Nav.pop();
                 root.back-consumed = true;
                 return accept;
             }
-            root.back-consumed = false;
             return reject;
         }
         return reject;
     }
 
-    // Back reaches the app twice: GameActivity hands the key's DOWN to the shell and,
-    // if the UP goes unhandled, the framework invokes the OnBackInvokedCallback that
-    // the backend registered (a second press+release pair). Rejecting the UP after a
-    // pop opened that second path, which found the stack empty and finished the
-    // activity. Consuming the UP that pairs with an accepted DOWN keeps the pop and
-    // the activity; at the root both stay rejected, so the system closes it as usual.
+    // Consuming the release matters on API levels before the OnBackInvokedCallback: an
+    // unhandled Back key-up is what makes the Java activity call onBackPressed and
+    // close, so the pop would close the app on the release instead of the press.
     key-released(e) => {
-        if (e.text == Key.Back) {
-            if (root.back-consumed) {
-                root.back-consumed = false;
-                return accept;
-            }
-            return reject;
+        if (e.text == Key.Back && root.back-consumed) {
+            return accept;
         }
         return reject;
     }
