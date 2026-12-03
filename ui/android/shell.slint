@@ -1,0 +1,132 @@
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+import { Nav, TabBar, TabRootPlaceholder, PushedPagePlaceholder } from "nav.slint";
+
+// The slot's placeholder: artwork square, one line of text and the play control, over
+// the elevated surface of the liquid-glass identity. Task 20 replaces it with the real
+// MiniPlayer; the geometry — a pill above the tab bar — is what has to be seen on the
+// phone now.
+component MiniPlayerSlot inherits Rectangle {
+    height: 68px;
+    accessible-role: none;
+
+    Rectangle {
+        y: 4px;
+        height: parent.height - 12px;
+        x: Palette.spacing-unit * 3;
+        width: parent.width - 2 * Palette.spacing-unit * 3;
+        background: Palette.surface-elevated;
+        border-radius: Palette.radius-xl;
+
+        HorizontalLayout {
+            padding-left: Palette.spacing-unit * 3;
+            padding-right: Palette.spacing-unit * 3;
+            padding-top: Palette.spacing-unit * 3;
+            padding-bottom: Palette.spacing-unit * 3;
+            spacing: Palette.spacing-unit * 3;
+
+            Rectangle {
+                width: 44px;
+                background: Palette.control-fill;
+                border-radius: Palette.radius-m;
+            }
+
+            Text {
+                text: Nav.mini-player-label;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                width: 44px;
+                background: Palette.accent;
+                border-radius: self.width / 2;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+// The app's structure (task 09): a tab's content, the mini player's slot above the tab
+// bar, and the Back gesture over the whole thing. The root is a FocusScope so the
+// window's Back reaches the navigation controller first (see key-pressed).
+//
+// The safe-area insets arrive from the Window (the only element that has them) through
+// MainWindow: the backend hands them over as the system reports system bars, the
+// cutout and the gesture area, already in logical pixels. 10 §9: insets, never fixed
+// padding — gesture and button navigation give different bottoms, and landscape puts
+// the cutout on a side.
+export component Shell inherits FocusScope {
+    in property <length> safe-top: 0px;
+    in property <length> safe-bottom: 0px;
+    in property <length> safe-left: 0px;
+    in property <length> safe-right: 0px;
+
+    // Debug builds only (the same probes as tasks 05-08, living on the Home tab until
+    // Settings arrives with task 17): the share-log button and the theme switcher.
+    // Release never sets the flag, so neither the slot nor the controls lay out.
+    in property <bool> debug-controls: false;
+    in property <string> share-log-label;
+    in property <string> theme-next-label;
+    in property <string> theme-name-label;
+    in property <string> mode-name-label;
+    callback share-log();
+    callback theme-next();
+    callback mode-toggle();
+
+    // The system Back, delivered as Key.Back on every API level (34+ through the
+    // OnBackInvokedCallback, earlier through the key stream — both mapped by the
+    // backend): if there is a page to pop, pop it and accept; at the tab root reject,
+    // which keeps the legacy behaviour of the activity closing (i-slint-backend-
+    // android-activity's callback_on_back_invoked). Tasks 12+ will let the pages
+    // intercept first through this same path, the focused child deciding before this
+    // scope.
+    key-pressed(e) => {
+        if (e.text == Key.Back) {
+            if (Nav.stack-depth > 0) {
+                Nav.pop();
+                return accept;
+            }
+            return reject;
+        }
+        return reject;
+    }
+
+    VerticalLayout {
+        // The tab's content: its root while the stack is empty, the top page above it.
+        // Pages decide their own full-bleed later (07 §3.4's artwork headers); the
+        // placeholder pages take the insets as padding.
+        VerticalLayout {
+            vertical-stretch: 1;
+            padding-left: root.safe-left;
+            padding-right: root.safe-right;
+
+            if Nav.stack-depth == 0: TabRootPlaceholder {
+                title: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][Nav.current-tab];
+                open-label: Nav.open-page-label;
+                safe-top: root.safe-top;
+            }
+            if Nav.stack-depth > 0: PushedPagePlaceholder {
+                title: Nav.top-title;
+                depth-label: Nav.depth-label;
+                open-label: Nav.open-page-label;
+                close-label: Nav.close-page-label;
+                safe-top: root.safe-top;
+            }
+        }
+
+        // The mini player's slot (07 §9: the TabBar's four tabs, the mini player above
+        // them): the floating pill of the Refine identity. Playback arrives with tasks
+        // 18-20, and until then the slot only exists in debug, as a placeholder.
+        if root.debug-controls: MiniPlayerSlot {
+        }
+
+        TabBar {
+            safe-bottom: root.safe-bottom;
+            safe-left: root.safe-left;
+            safe-right: root.safe-right;
+        }
+    }
+}

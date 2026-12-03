@@ -94,6 +94,65 @@ fn android_main(app: slint::android::AndroidApp) {
     apply_theme(&window, &presets[start], system_dark);
     window.global::<Typography>().set_font_scale(font_scale);
 
+    // Task 09: the shell's navigation. The state lives in the controller (02 §2) and
+    // these bindings only move it across: a callback mutates the controller and then
+    // writes what changed into the Nav global, which the .slint side only reads. The
+    // Navigator stays alive because every callback holds a clone.
+    let nav = std::rc::Rc::new(ytm_rs::android::controller::Navigator::new());
+    {
+        // The strings the shell shows, from tr! in the shared library: the tab labels,
+        // and the placeholder pages' three fixed strings. The depth line is per page
+        // and set with the state below.
+        let labels = ytm_rs::android::controller::tab_labels();
+        let (open, close, _depth, mini) = ytm_rs::android::controller::page_labels(0);
+        let shell = window.global::<Nav>();
+        shell.set_home_label(labels[0].into());
+        shell.set_explore_label(labels[1].into());
+        shell.set_search_label(labels[2].into());
+        shell.set_library_label(labels[3].into());
+        shell.set_open_page_label(open.into());
+        shell.set_close_page_label(close.into());
+        shell.set_mini_player_label(mini.into());
+    }
+    {
+        let nav = nav.clone();
+        let weak = window.as_weak();
+        window.global::<Nav>().on_tab_clicked(move |tab| {
+            nav.select_tab(tab as usize);
+            if let Some(window) = weak.upgrade() {
+                window.global::<Nav>().set_current_tab(nav.tab() as i32);
+            }
+        });
+    }
+    {
+        let nav = nav.clone();
+        let weak = window.as_weak();
+        window.global::<Nav>().on_push_page(move || {
+            nav.push_detail();
+            if let Some(window) = weak.upgrade() {
+                let shell = window.global::<Nav>();
+                shell.set_stack_depth(nav.depth() as i32);
+                shell.set_depth_label(ytm_rs::android::controller::page_labels(nav.depth() as u64).2.into());
+                if let Some(title) = nav.top_title() {
+                    shell.set_top_title(title.into());
+                }
+            }
+        });
+    }
+    {
+        let nav = nav.clone();
+        let weak = window.as_weak();
+        window.global::<Nav>().on_pop(move || {
+            // False at the tab root, where the shell rejected Back instead; nothing to
+            // write then.
+            if nav.pop() {
+                if let Some(window) = weak.upgrade() {
+                    window.global::<Nav>().set_stack_depth(nav.depth() as i32);
+                }
+            }
+        });
+    }
+
     // Task 08's on-device proof, debug builds only (the same idea as tasks 04-07): the
     // switcher on the screen cycles the preset list and flips light/dark, so a theme
     // switch is seen live while there is no Settings screen yet (07 §7.3). Release

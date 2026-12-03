@@ -1,0 +1,284 @@
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+
+// The shell's navigation state (task 09). Rust owns the truth (02 §2): it writes the
+// in-properties after each mutation and handles the callbacks; nothing in Slint writes
+// back except through the callbacks. The strings are in-properties too, because .slint
+// cannot call tr! — they arrive from the shared library once at startup.
+export global Nav {
+    // Which tab is on screen (0 home, 1 explore, 2 search, 3 library — src/android/
+    // controller.rs's TAB_COUNT order).
+    in property <int> current-tab: 0;
+    // How many pages sit on the stack above the tab's root.
+    in property <int> stack-depth: 0;
+    // The topmost page's title.
+    in property <string> top-title;
+    // The tab labels and the placeholder pages' strings, from tr! in Rust.
+    in property <string> home-label;
+    in property <string> explore-label;
+    in property <string> search-label;
+    in property <string> library-label;
+    in property <string> open-page-label;
+    in property <string> close-page-label;
+    // "Stack level { $depth }", filled per page by Rust.
+    in property <string> depth-label;
+    in property <string> mini-player-label;
+
+    callback tab-clicked(int);
+    callback push-page();
+    callback pop();
+}
+
+// A placeholder until the real icons land with the component library (task 10): four
+// glyphs drawn from the tokens, each 24×24, decorative (the button around it carries
+// the label to the reader).
+component TabIcon inherits Rectangle {
+    in property <int> index;
+    in property <color> tint;
+    width: 24px;
+    height: 24px;
+    accessible-role: none;
+
+    // Home: a rounded square.
+    if root.index == 0: Rectangle {
+        x: 2px; y: 5px;
+        width: 20px; height: 15px;
+        border-width: 2px;
+        border-color: root.tint;
+        border-radius: Palette.radius-s;
+    }
+    // Explore: a circle.
+    if root.index == 1: Rectangle {
+        x: 2px; y: 2px;
+        width: 20px; height: 20px;
+        border-width: 2px;
+        border-color: root.tint;
+        border-radius: self.width / 2;
+    }
+    // Search: a ring and its handle.
+    if root.index == 2: Rectangle {
+        x: 3px; y: 3px;
+        width: 16px; height: 16px;
+        border-width: 2px;
+        border-color: root.tint;
+        border-radius: self.width / 2;
+    }
+    if root.index == 2: Rectangle {
+        x: 16px; y: 16px;
+        width: 5px; height: 9px;
+        border-radius: self.width / 2;
+        background: root.tint;
+        transform-rotation: 45deg;
+    }
+    // Library: three bars, the last one shorter.
+    if root.index == 3: Rectangle {
+        x: 3px; y: 5px;
+        width: 18px; height: 2px;
+        background: root.tint;
+    }
+    if root.index == 3: Rectangle {
+        x: 3px; y: 11px;
+        width: 18px; height: 2px;
+        background: root.tint;
+    }
+    if root.index == 3: Rectangle {
+        x: 3px; y: 17px;
+        width: 12px; height: 2px;
+        background: root.tint;
+    }
+}
+
+// One of the four tabs (07 §9's TabBar). The whole 56 dp-tall cell is the target,
+// above the 48 dp floor (07 §10). Positioned by hand: an icon and a caption centered
+// in the cell is all the layout it needs.
+component TabButton inherits Rectangle {
+    in property <string> label;
+    in property <int> index;
+    in property <bool> selected;
+    callback opened(int);
+    accessible-role: tab;
+    accessible-label: root.label;
+
+    TabIcon {
+        x: (parent.width - self.width) / 2;
+        y: 10px;
+        index: root.index;
+        tint: root.selected ? Palette.accent : Palette.text-secondary;
+    }
+
+    Text {
+        x: 0;
+        width: 100%;
+        y: 38px;
+        height: 16px;
+        text: root.label;
+        color: root.selected ? Palette.accent : Palette.text-secondary;
+        font-size: Typography.caption;
+        font-weight: Typography.caption-weight;
+        horizontal-alignment: center;
+        accessible-role: none;
+    }
+
+    TouchArea {
+        clicked => {
+            root.opened(root.index);
+        }
+    }
+
+    animate background { duration: 150ms; }
+}
+
+// The tab bar: the four tabs over the app's background with a hairline on top (07 §1:
+// almost invisible chrome). The window's bottom and side insets are the caller's: the
+// bar's surface must reach the screen's bottom edge, its buttons must not.
+export component TabBar inherits Rectangle {
+    in property <length> safe-bottom: 0px;
+    in property <length> safe-left: 0px;
+    in property <length> safe-right: 0px;
+    height: 56px + root.safe-bottom;
+    background: Palette.background;
+    accessible-role: tab-list;
+
+    Rectangle {
+        y: 0;
+        width: 100%;
+        height: 1px;
+        background: Palette.separator;
+    }
+
+    for i in 4: TabButton {
+        x: parent.width * i / 4;
+        width: parent.width / 4;
+        y: 0;
+        height: 56px;
+        label: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][i];
+        index: i;
+        selected: Nav.current-tab == i;
+        opened(idx) => {
+            Nav.tab-clicked(idx);
+        }
+    }
+}
+
+// A stand-in for the pressed-states-and-ripples button of task 10, so the placeholder
+// pages have something honest to tap: a pill drawn from the tokens, 48 dp tall.
+export component PlaceholderButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> accent: false;
+    callback clicked();
+    height: 48px;
+    border-radius: Palette.radius-l;
+    background: root.accent ? Palette.accent : Palette.surface;
+    border-width: root.accent ? 0px : 1px;
+    border-color: Palette.separator;
+    accessible-role: button;
+    accessible-label: root.label;
+
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.label;
+        color: root.accent ? Palette.background : Palette.text-primary;
+        font-size: Typography.body;
+        font-weight: Typography.body-weight;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    animate background { duration: 150ms; }
+}
+
+// A tab's root while the real pages don't exist (tasks 12-17): the tab's name as a
+// large title (07 §1) and one button that grows the stack.
+export component TabRootPlaceholder inherits Rectangle {
+    in property <length> safe-top: 0px;
+    in property <string> title;
+    in property <string> open-label;
+
+    VerticalLayout {
+        padding-top: root.safe-top + Palette.spacing-unit * 6;
+        padding-left: Palette.spacing-unit * 6;
+        padding-right: Palette.spacing-unit * 6;
+        spacing: Palette.spacing-unit * 6;
+
+        Text {
+            text: root.title;
+            color: Palette.text-primary;
+            font-size: Typography.large-title;
+            font-weight: Typography.large-title-weight;
+        }
+
+        PlaceholderButton {
+            width: 220px;
+            label: root.open-label;
+            clicked => {
+                Nav.push-page();
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+    }
+}
+
+// The placeholder page a push lays over the tab root: its title, the level it sits at,
+// one button to go deeper and one to close (07 §10: no gesture is the only way, so
+// Back always has a visible twin).
+export component PushedPagePlaceholder inherits Rectangle {
+    in property <length> safe-top: 0px;
+    in property <string> title;
+    in property <string> depth-label;
+    in property <string> open-label;
+    in property <string> close-label;
+    background: Palette.background;
+
+    VerticalLayout {
+        padding-top: root.safe-top + Palette.spacing-unit * 6;
+        padding-left: Palette.spacing-unit * 6;
+        padding-right: Palette.spacing-unit * 6;
+        spacing: Palette.spacing-unit * 4;
+
+        Text {
+            text: root.title;
+            color: Palette.text-primary;
+            font-size: Typography.large-title;
+            font-weight: Typography.large-title-weight;
+        }
+
+        Text {
+            text: root.depth-label;
+            color: Palette.text-secondary;
+            font-size: Typography.subhead;
+            font-weight: Typography.subhead-weight;
+        }
+
+        PlaceholderButton {
+            width: 220px;
+            label: root.open-label;
+            clicked => {
+                Nav.push-page();
+            }
+        }
+
+        PlaceholderButton {
+            width: 220px;
+            label: root.close-label;
+            accent: true;
+            clicked => {
+                Nav.pop();
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+    }
+}

@@ -1,16 +1,18 @@
 import { Palette } from "palette.slint";
 import { Typography } from "theme/typography.slint";
+import { Shell } from "shell.slint";
+import { Nav } from "nav.slint";
 
 // Re-exported so the generated Rust API carries the globals: android_main reaches
-// `window.global::<Palette>()` to write the tokens (07 §7.3). An import alone keeps
-// them inside the .slint world.
-export { Palette, Typography }
+// `window.global::<Palette>()` to write the tokens (07 §7.3) and `window.global::<Nav>()`
+// to wire the navigation (09). An import alone keeps them inside the .slint world —
+// task 08's build caught it.
+export { Palette, Typography, Nav }
 
-// Task 00's only screen, which now carries task 05's way to get the log off the phone
-// and task 08's proof that the tokens reach the screen: in debug builds, two controls
-// that cycle the preset and flip light/dark, so a theme switch is seen live (07 §7.3).
-// It is still not a product screen: the shell and the real components arrive with
-// tasks 09-10, and the Settings entry that shares the log with it (task 17).
+// The window around the shell (task 09). Its only jobs are the ones only the Window
+// element can do: the safe-area insets the backend reports (the shell's padding), the
+// initial focus the Back handler needs, and the probes of tasks 05 and 08, which pass
+// through to the shell's Home tab until Settings exists (task 17).
 export component MainWindow inherits Window {
     default-font-family: Typography.family;
 
@@ -29,151 +31,31 @@ export component MainWindow inherits Window {
     callback theme-next();
     callback mode-toggle();
 
-    Rectangle {
-        width: 100%;
-        height: 100%;
-        background: Palette.background;
+    // One background over the whole window, under the system bars too (edge-to-edge).
+    background: Palette.background;
 
-        VerticalLayout {
-            x: 0;
-            y: 0;
-            width: 100%;
-            height: 100%;
-            alignment: center;
-            spacing: Palette.spacing-unit * 6;
-            padding: Palette.spacing-unit * 6;
+    // Focus starts here, so the shell's FocusScope sees the system Back.
+    forward-focus: shell;
 
-            Text {
-                text: "BestRS";
-                color: Palette.text-primary;
-                font-size: Typography.large-title;
-                font-weight: Typography.large-title-weight;
-                horizontal-alignment: center;
-            }
+    shell := Shell {
+        safe-top: root.safe-area-insets.top;
+        safe-bottom: root.safe-area-insets.bottom;
+        safe-left: root.safe-area-insets.left;
+        safe-right: root.safe-area-insets.right;
+        debug-controls: root.debug-controls;
+        share-log-label: root.share-log-label;
+        theme-next-label: root.theme-next-label;
+        theme-name-label: root.theme-name-label;
+        mode-name-label: root.mode-name-label;
 
-            // What the tokens are right now, so the switcher's effect is legible on
-            // one screen: the preset's name in secondary, the mode under it.
-            if root.debug-controls: VerticalLayout {
-                spacing: Palette.spacing-unit * 2;
-                horizontal-stretch: 0;
-
-                Text {
-                    text: root.theme-name-label;
-                    color: Palette.text-secondary;
-                    font-size: Typography.footnote;
-                    horizontal-alignment: center;
-                }
-
-                Text {
-                    text: root.mode-name-label;
-                    color: Palette.text-tertiary;
-                    font-size: Typography.caption;
-                    horizontal-alignment: center;
-                }
-            }
-
-            // Two outlined buttons, drawn from the tokens: task 10 replaces them with
-            // the real components (states, ripple, pressed feedback).
-            VerticalLayout {
-                spacing: Palette.spacing-unit * 3;
-                horizontal-stretch: 0;
-
-                Rectangle {
-                    height: 48px;
-                    width: 220px;
-                    background: Palette.surface;
-                    border-width: 1px;
-                    border-color: Palette.separator;
-                    border-radius: Palette.radius-m;
-                    accessible-role: button;
-                    accessible-label: root.share-log-label;
-
-                    Text {
-                        width: 100%;
-                        height: 100%;
-                        text: root.share-log-label;
-                        color: Palette.text-primary;
-                        font-size: Typography.body;
-                        font-weight: Typography.body-weight;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        // The button above carries the label; without this a screen
-                        // reader reads it twice.
-                        accessible-role: none;
-                    }
-
-                    TouchArea {
-                        clicked => {
-                            root.share-log();
-                        }
-                    }
-                }
-
-                // The switcher, debug builds only (07 §7.3's proof while there is no
-                // Settings screen yet): one button cycles the preset list, the other
-                // flips the mode. Release builds never set debug-controls, so neither
-                // is laid out there.
-                if root.debug-controls: HorizontalLayout {
-                    alignment: center;
-                    spacing: Palette.spacing-unit * 3;
-
-                    Rectangle {
-                        height: 48px;
-                        width: 140px;
-                        background: Palette.surface;
-                        border-width: 1px;
-                        border-color: Palette.separator;
-                        border-radius: Palette.radius-m;
-                        accessible-role: button;
-                        accessible-label: root.theme-next-label;
-
-                        Text {
-                            width: 100%;
-                            height: 100%;
-                            text: root.theme-next-label;
-                            color: Palette.text-primary;
-                            font-size: Typography.footnote;
-                            font-weight: Typography.footnote-weight;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            accessible-role: none;
-                        }
-
-                        TouchArea {
-                            clicked => {
-                                root.theme-next();
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        height: 48px;
-                        width: 140px;
-                        background: Palette.control-fill;
-                        border-radius: Palette.radius-m;
-                        accessible-role: button;
-                        accessible-label: root.mode-name-label;
-
-                        Text {
-                            width: 100%;
-                            height: 100%;
-                            text: root.mode-name-label;
-                            color: Palette.accent;
-                            font-size: Typography.footnote;
-                            font-weight: Typography.footnote-weight;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            accessible-role: none;
-                        }
-
-                        TouchArea {
-                            clicked => {
-                                root.mode-toggle();
-                            }
-                        }
-                    }
-                }
-            }
+        share-log => {
+            root.share-log();
+        }
+        theme-next => {
+            root.theme-next();
+        }
+        mode-toggle => {
+            root.mode-toggle();
         }
     }
 }

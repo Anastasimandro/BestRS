@@ -4,9 +4,11 @@
 //!
 //! `platform` holds what the system hands Rust over JNI: the app's folders (03), the UI
 //! configuration the token system needs (08), the wake lock and the network (06-07).
-//! `diagnostics` holds the log, the panic files and the share sheet (05). The controller
-//! and the image pipeline arrive with their tasks (11).
+//! `diagnostics` holds the log, the panic files and the share sheet (05). `controller`
+//! holds the shell's navigation state (09); the image pipeline and the `Req`/`Resp`
+//! bridge arrive with their tasks (11).
 
+pub mod controller;
 pub mod diagnostics;
 pub mod platform;
 

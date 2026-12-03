@@ -1,5 +1,18 @@
 ### Navigation, browsing and the library.
 
+### The shell's four tabs (task 09). Home and Search have no desktop counterpart as a
+### single word; Explore and Library already exist below.
+nav-home = Home
+nav-search = Search
+
+### The shell's placeholder pages, until tasks 12-17 put the real ones up.
+nav-open-page = Open a page
+nav-close-page = Close page
+nav-page-title = Detail page
+nav-stack-depth = Stack level { $depth }
+### The mini player slot's debug placeholder: the real one arrives with playback.
+nav-mini-player-soon = Playback controls will live here
+
 nav-explore = Explore
 nav-library = Library
 nav-library-section = Library › { $tab }
