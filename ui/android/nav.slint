@@ -147,8 +147,10 @@ export component TabBar inherits Rectangle {
     }
 
     for i in 4: TabButton {
-        x: parent.width * i / 4;
-        width: parent.width / 4;
+        // The side insets keep the cells out of a landscape cutout while the bar's
+        // surface still reaches the screen's edges.
+        x: root.safe-left + (parent.width - root.safe-left - root.safe-right) * i / 4;
+        width: (parent.width - root.safe-left - root.safe-right) / 4;
         y: 0;
         height: 56px;
         label: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][i];

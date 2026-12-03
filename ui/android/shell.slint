@@ -8,13 +8,16 @@ import { Nav, TabBar, TabRootPlaceholder, PushedPagePlaceholder } from "nav.slin
 // phone now.
 component MiniPlayerSlot inherits Rectangle {
     height: 68px;
+    // Side insets: in landscape the cutout must not sit over the pill.
+    in property <length> safe-left: 0px;
+    in property <length> safe-right: 0px;
     accessible-role: none;
 
     Rectangle {
         y: 4px;
         height: parent.height - 12px;
-        x: Palette.spacing-unit * 3;
-        width: parent.width - 2 * Palette.spacing-unit * 3;
+        x: root.safe-left + Palette.spacing-unit * 3;
+        width: parent.width - root.safe-left - root.safe-right - 2 * Palette.spacing-unit * 3;
         background: Palette.surface-elevated;
         border-radius: Palette.radius-xl;
 
@@ -141,6 +144,8 @@ export component Shell inherits FocusScope {
         // them): the floating pill of the Refine identity. Playback arrives with tasks
         // 18-20, and until then the slot only exists in debug, as a placeholder.
         if root.debug-controls: MiniPlayerSlot {
+            safe-left: root.safe-left;
+            safe-right: root.safe-right;
         }
 
         TabBar {
