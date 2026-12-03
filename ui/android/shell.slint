@@ -81,31 +81,30 @@ export component Shell inherits FocusScope {
 
     // The system Back, delivered as Key.Back on every API level (34+ through the
     // OnBackInvokedCallback, earlier through the key stream — both mapped by the
-    // backend). A page to pop is popped and both halves of the key are consumed; at the
-    // tab root both are rejected, which is the backend's cue to finish the activity.
-    // Tasks 12+ will let the pages intercept first through this same path, the focused
-    // child deciding before this scope.
+    // backend). A page to pop is popped; at the tab root Back is rejected, which is the
+    // backend's cue to finish the activity. Tasks 12+ will let the pages intercept first
+    // through this same path, the focused child deciding before this scope.
     // Key events only reach the focused item and its ancestors (i-slint-core's
     // dispatch_key_event), and nothing in the shell takes focus on its own: without
     // this the Back pair the backend dispatches would go nowhere and the activity
     // would finish even with pages on the stack. Nothing here takes focus away from
     // the scope for good, so it keeps it across taps and tab switches.
     //
-    // One Back arrives twice: measured on the device, the activity's key stream and the
-    // framework's OnBackInvokedCallback each deliver their own press+release pair, so a
-    // single press would otherwise pop two pages and, from the last page, finish the
-    // activity (reject at the root is what closes the app). The first pair of a burst
-    // is applied and both pairs are then consumed, until the burst's window lapses.
-    // The window is wide enough for the duplicate, which lands within milliseconds, and
-    // far shorter than any second, deliberate Back.
-    in-out property <bool> back-consumed: false;
-    // A one-shot: it runs while a burst is being consumed and clears itself when it
-    // lapses. `restart()` would not do - it only restarts an already running timer.
-    backguard := Timer {
-        interval: 100ms;
-        running: root.back-consumed;
+    // One Back reaches the shell twice: the activity's key stream and the framework's
+    // OnBackInvokedCallback each deliver their own press+release pair (measured on the
+    // device: a single Back popped two pages). Both belong to the one key event, so the
+    // pop is committed on the release and a short window from there consumes the twin of
+    // that same Back without acting again: it neither pops a second page nor, from the
+    // last page, closes the app (rejecting at the root is what closes it). Committing on
+    // the release is also how Android's own back model commits, so a held key commits
+    // once and never outlasts the window.
+    property <bool> back-down: false;
+    property <bool> back-twin: false;
+    twin-guard := Timer {
+        interval: 60ms;
+        running: root.back-twin;
         triggered => {
-            root.back-consumed = false;
+            root.back-twin = false;
         }
     }
     init => {
@@ -114,14 +113,12 @@ export component Shell inherits FocusScope {
 
     key-pressed(e) => {
         if (e.text == Key.Back) {
-            // The duplicate half of a Back already handled in this burst: consumed, and
-            // deliberately not applied a second time, or one Back would pop two pages.
-            if (root.back-consumed) {
+            if (root.back-twin) {
+                // The twin of a Back already committed: consume it without acting again.
                 return accept;
             }
             if (Nav.stack-depth > 0) {
-                Nav.pop();
-                root.back-consumed = true;
+                root.back-down = true;
                 return accept;
             }
             return reject;
@@ -131,10 +128,21 @@ export component Shell inherits FocusScope {
 
     // Consuming the release matters on API levels before the OnBackInvokedCallback: an
     // unhandled Back key-up is what makes the Java activity call onBackPressed and
-    // close, so the pop would close the app on the release instead of the press.
+    // close, so a pop would close the app on the release instead of the press. The
+    // twin's release closes the window it opened.
     key-released(e) => {
-        if (e.text == Key.Back && root.back-consumed) {
-            return accept;
+        if (e.text == Key.Back) {
+            if (root.back-down) {
+                root.back-down = false;
+                Nav.pop();
+                root.back-twin = true;
+                return accept;
+            }
+            if (root.back-twin) {
+                root.back-twin = false;
+                return accept;
+            }
+            return reject;
         }
         return reject;
     }
@@ -143,38 +151,49 @@ export component Shell inherits FocusScope {
         // The tab's content: its root while the stack is empty, the top page above it.
         // Pages decide their own full-bleed later (07 §3.4's artwork headers); the
         // placeholder pages take the insets as padding.
-        VerticalLayout {
+        //
+        // The content yields first when the window is short (a phone in landscape is
+        // around 400 dp tall): min-height 0 lets it shrink into whatever is left above
+        // the mini player and the tab bar instead of pushing them off the screen, and
+        // the clip keeps a page that does not fit from painting over them. Real pages
+        // (tasks 12-17) scroll their own content.
+        Rectangle {
             vertical-stretch: 1;
-            padding-left: root.safe-left;
-            padding-right: root.safe-right;
+            min-height: 0;
+            clip: true;
 
-            if Nav.stack-depth == 0: TabRootPlaceholder {
-                title: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][Nav.current-tab];
-                open-label: Nav.open-page-label;
-                safe-top: root.safe-top;
-                // Tasks 05 and 08's probes stay on Home until Settings (17).
-                debug-controls: root.debug-controls && Nav.current-tab == 0;
-                share-log-label: root.share-log-label;
-                theme-next-label: root.theme-next-label;
-                theme-name-label: root.theme-name-label;
-                mode-name-label: root.mode-name-label;
+            VerticalLayout {
+                padding-left: root.safe-left;
+                padding-right: root.safe-right;
 
-                share-log => {
-                    root.share-log();
+                if Nav.stack-depth == 0: TabRootPlaceholder {
+                    title: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][Nav.current-tab];
+                    open-label: Nav.open-page-label;
+                    safe-top: root.safe-top;
+                    // Tasks 05 and 08's probes stay on Home until Settings (17).
+                    debug-controls: root.debug-controls && Nav.current-tab == 0;
+                    share-log-label: root.share-log-label;
+                    theme-next-label: root.theme-next-label;
+                    theme-name-label: root.theme-name-label;
+                    mode-name-label: root.mode-name-label;
+
+                    share-log => {
+                        root.share-log();
+                    }
+                    theme-next => {
+                        root.theme-next();
+                    }
+                    mode-toggle => {
+                        root.mode-toggle();
+                    }
                 }
-                theme-next => {
-                    root.theme-next();
+                if Nav.stack-depth > 0: PushedPagePlaceholder {
+                    title: Nav.top-title;
+                    depth-label: Nav.depth-label;
+                    open-label: Nav.open-page-label;
+                    close-label: Nav.close-page-label;
+                    safe-top: root.safe-top;
                 }
-                mode-toggle => {
-                    root.mode-toggle();
-                }
-            }
-            if Nav.stack-depth > 0: PushedPagePlaceholder {
-                title: Nav.top-title;
-                depth-label: Nav.depth-label;
-                open-label: Nav.open-page-label;
-                close-label: Nav.close-page-label;
-                safe-top: root.safe-top;
             }
         }
 
