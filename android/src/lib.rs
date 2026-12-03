@@ -129,6 +129,7 @@ fn android_main(app: slint::android::AndroidApp) {
         let weak = window.as_weak();
         window.global::<Nav>().on_push_page(move || {
             nav.push_detail();
+            log::info!("nav: push, depth now {}", nav.depth());
             if let Some(window) = weak.upgrade() {
                 let shell = window.global::<Nav>();
                 shell.set_stack_depth(nav.depth() as i32);
@@ -146,9 +147,12 @@ fn android_main(app: slint::android::AndroidApp) {
             // False at the tab root, where the shell rejected Back instead; nothing to
             // write then.
             if nav.pop() {
+                log::info!("nav: pop, depth now {}", nav.depth());
                 if let Some(window) = weak.upgrade() {
                     window.global::<Nav>().set_stack_depth(nav.depth() as i32);
                 }
+            } else {
+                log::info!("nav: pop at the root, nothing to pop");
             }
         });
     }

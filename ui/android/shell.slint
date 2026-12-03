@@ -92,6 +92,17 @@ export component Shell inherits FocusScope {
         root.focus();
     }
 
+    // TEMP probe (task 09 verification): red when the shell has focus, grey when it
+    // does not. Remove before the task is closed.
+    Rectangle {
+        x: root.safe-left + 4px;
+        y: root.safe-top + 4px;
+        width: 12px;
+        height: 12px;
+        background: root.has-focus ? Palette.accent : Palette.text-tertiary;
+        accessible-role: none;
+    }
+
     key-pressed(e) => {
         if (e.text == Key.Back) {
             if (Nav.stack-depth > 0) {
