@@ -120,7 +120,7 @@ fn android_main(app: slint::android::AndroidApp) {
         window.global::<Nav>().on_tab_clicked(move |tab| {
             nav.select_tab(tab as usize);
             if let Some(window) = weak.upgrade() {
-                window.global::<Nav>().set_current_tab(nav.tab() as i32);
+                publish_nav(&nav, &window.global::<Nav>());
             }
         });
     }
@@ -129,14 +129,8 @@ fn android_main(app: slint::android::AndroidApp) {
         let weak = window.as_weak();
         window.global::<Nav>().on_push_page(move || {
             nav.push_detail();
-            log::info!("nav: push, depth now {}", nav.depth());
             if let Some(window) = weak.upgrade() {
-                let shell = window.global::<Nav>();
-                shell.set_stack_depth(nav.depth() as i32);
-                shell.set_depth_label(ytm_rs::android::controller::page_labels(nav.depth() as u64).2.into());
-                if let Some(title) = nav.top_title() {
-                    shell.set_top_title(title.into());
-                }
+                publish_nav(&nav, &window.global::<Nav>());
             }
         });
     }
@@ -147,12 +141,9 @@ fn android_main(app: slint::android::AndroidApp) {
             // False at the tab root, where the shell rejected Back instead; nothing to
             // write then.
             if nav.pop() {
-                log::info!("nav: pop, depth now {}", nav.depth());
                 if let Some(window) = weak.upgrade() {
-                    window.global::<Nav>().set_stack_depth(nav.depth() as i32);
+                    publish_nav(&nav, &window.global::<Nav>());
                 }
-            } else {
-                log::info!("nav: pop at the root, nothing to pop");
             }
         });
     }
@@ -190,6 +181,18 @@ fn android_main(app: slint::android::AndroidApp) {
     if let Err(error) = window.run() {
         log::error!("Slint event loop failed: {error}");
     }
+}
+
+/// Writes the navigation state into the `Nav` global after a change, so the `.slint`
+/// side only ever reads it (02 §2): the tab on screen, how deep that tab's stack is, the
+/// "Stack level N" line and the top page's title. Every callback publishes through here,
+/// which is what keeps the level line right when a pop leaves a page below it.
+fn publish_nav(nav: &ytm_rs::android::controller::Navigator, shell: &Nav<'_>) {
+    shell.set_current_tab(nav.tab() as i32);
+    shell.set_stack_depth(nav.depth() as i32);
+    let depth = nav.depth() as u64;
+    shell.set_depth_label(ytm_rs::android::controller::page_labels(depth).2.into());
+    shell.set_top_title(nav.top_title().unwrap_or_default().into());
 }
 
 /// Writes one preset's tokens for one mode into the `Palette` global (07 §7.3): the

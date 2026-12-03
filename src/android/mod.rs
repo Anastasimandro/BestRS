@@ -8,7 +8,6 @@
 //! holds the shell's navigation state (09); the image pipeline and the `Req`/`Resp`
 //! bridge arrive with their tasks (11).
 
-pub mod controller;
 pub mod diagnostics;
 pub mod platform;
 
@@ -16,3 +15,5 @@ pub mod platform;
 /// `lib.rs` for the host too, so its tests run in `cargo test`; this re-export keeps the
 /// `android::theme` path the rest of the port uses.
 pub use crate::android_theme as theme;
+/// The shell's navigation state (task 09), declared the same way for the same reason.
+pub use crate::android_controller as controller;

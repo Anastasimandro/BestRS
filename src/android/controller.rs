@@ -22,18 +22,21 @@ pub enum Page {
     Detail,
 }
 
-/// The tabs and the stack. Kept alive for the window's lifetime by the callbacks that
+/// The tabs and their stacks. Kept alive for the window's lifetime by the callbacks that
 /// hold it; the Activity is never recreated on rotation (`configChanges` in the
 /// manifest), so this state outlives every resize and the shell needs no save/restore
 /// (05 §4.3).
 pub struct Navigator {
     tab: Cell<usize>,
-    stack: RefCell<Vec<Page>>,
+    /// One stack per tab: a page belongs to the tab it was pushed from, so switching
+    /// tabs shows that tab's own stack and a page opened from Home is never still on
+    /// screen under Search, as on the desktop.
+    stacks: RefCell<[Vec<Page>; TAB_COUNT]>,
 }
 
 impl Navigator {
     pub fn new() -> Self {
-        Self { tab: Cell::new(0), stack: RefCell::new(Vec::new()) }
+        Self { tab: Cell::new(0), stacks: RefCell::new(std::array::from_fn(|_| Vec::new())) }
     }
 
     /// Which tab is on screen, in [`TAB_COUNT`] order.
@@ -41,20 +44,20 @@ impl Navigator {
         self.tab.get()
     }
 
-    /// How many pages sit above the tab's root.
+    /// How many pages sit above the current tab's root.
     pub fn depth(&self) -> usize {
-        self.stack.borrow().len()
+        self.stacks.borrow()[self.tab.get()].len()
     }
 
     /// The title of the topmost page, if any. The placeholder page names itself (the
     /// same title at every level); real pages carry their own with their entry.
     pub fn top_title(&self) -> Option<String> {
-        self.stack.borrow().last().map(|page| match page {
+        self.stacks.borrow()[self.tab.get()].last().map(|page| match page {
             Page::Detail => crate::tr!("nav-page-title").to_owned(),
         })
     }
 
-    /// Switches tab. The stack stays: coming back to a tab finds the pages pushed from
+    /// Switches tab. The stacks stay: coming back to a tab finds the pages pushed from
     /// it exactly where they were, as on the desktop.
     pub fn select_tab(&self, tab: usize) {
         if tab < TAB_COUNT {
@@ -62,15 +65,21 @@ impl Navigator {
         }
     }
 
-    /// Puts a detail page on top of the stack.
+    /// Puts a detail page on top of the current tab's stack.
     pub fn push_detail(&self) {
-        self.stack.borrow_mut().push(Page::Detail);
+        self.stacks.borrow_mut()[self.tab.get()].push(Page::Detail);
     }
 
-    /// Pops the top page. False when the stack is already at the tab root, which is the
-    /// shell's cue to reject Back and let the system close the app.
+    /// Pops the current tab's top page. False when that stack is already at its root,
+    /// which is the shell's cue to reject Back and let the system close the app.
     pub fn pop(&self) -> bool {
-        self.stack.borrow_mut().pop().is_some()
+        self.stacks.borrow_mut()[self.tab.get()].pop().is_some()
+    }
+}
+
+impl Default for Navigator {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -91,4 +100,52 @@ pub fn page_labels(depth: u64) -> (String, String, String, String) {
         crate::tr!("nav-stack-depth", depth = depth),
         crate::tr!("nav-mini-player-soon").to_owned(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_tab_keeps_its_own_stack() {
+        let nav = Navigator::new();
+        nav.push_detail();
+        assert_eq!(nav.depth(), 1, "Home holds the page it pushed");
+
+        nav.select_tab(2);
+        assert_eq!(nav.depth(), 0, "Search starts at its own root");
+        nav.push_detail();
+        nav.push_detail();
+        assert_eq!(nav.depth(), 2);
+
+        nav.select_tab(0);
+        assert_eq!(nav.depth(), 1, "Home still has the page it pushed");
+        assert!(nav.pop());
+        assert_eq!(nav.depth(), 0);
+        assert!(!nav.pop(), "Home is at its root now");
+    }
+
+    #[test]
+    fn pop_at_the_root_says_so() {
+        let nav = Navigator::new();
+        assert!(!nav.pop(), "nothing to pop at the root");
+        assert_eq!(nav.depth(), 0);
+    }
+
+    #[test]
+    fn tabs_outside_the_bar_are_ignored() {
+        let nav = Navigator::new();
+        nav.select_tab(TAB_COUNT);
+        assert_eq!(nav.tab(), 0);
+        nav.select_tab(1);
+        assert_eq!(nav.tab(), 1);
+    }
+
+    #[test]
+    fn the_top_title_names_the_page() {
+        let nav = Navigator::new();
+        assert_eq!(nav.top_title(), None);
+        nav.push_detail();
+        assert!(nav.top_title().is_some(), "a pushed page has a title");
+    }
 }

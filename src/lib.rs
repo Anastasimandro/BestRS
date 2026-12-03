@@ -23,6 +23,13 @@ pub mod android;
 #[cfg(any(target_os = "android", test))]
 #[path = "android/theme.rs"]
 pub mod android_theme;
+/// The shell's navigation state (task 09). Pure Rust as well — the truth of which tab is
+/// on screen and what each tab has on its stack, with no Slint and no JNI — so the host
+/// compiles it too and its tests run in `cargo test`; `src/android/mod.rs` re-exports it
+/// as `android::controller`.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/controller.rs"]
+pub mod android_controller;
 mod hls;
 mod proxy;
 #[cfg(not(target_os = "android"))]
