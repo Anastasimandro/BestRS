@@ -124,8 +124,6 @@ component TabButton inherits Rectangle {
             root.opened(root.index);
         }
     }
-
-    animate background { duration: 150ms; }
 }
 
 // The tab bar: the four tabs over the app's background with a hairline on top (07 §1:
@@ -198,11 +196,22 @@ export component PlaceholderButton inherits Rectangle {
 }
 
 // A tab's root while the real pages don't exist (tasks 12-17): the tab's name as a
-// large title (07 §1) and one button that grows the stack.
+// large title (07 §1) and one button that grows the stack. Home also carries the
+// probes of tasks 05 and 08 — the share-log button and the theme switcher — until
+// Settings exists (task 17); the strings and callbacks come from Rust, and the shell
+// turns them on for Home only, in debug builds only.
 export component TabRootPlaceholder inherits Rectangle {
     in property <length> safe-top: 0px;
     in property <string> title;
     in property <string> open-label;
+    in property <bool> debug-controls: false;
+    in property <string> share-log-label;
+    in property <string> theme-next-label;
+    in property <string> theme-name-label;
+    in property <string> mode-name-label;
+    callback share-log();
+    callback theme-next();
+    callback mode-toggle();
 
     VerticalLayout {
         padding-top: root.safe-top + Palette.spacing-unit * 6;
@@ -222,6 +231,56 @@ export component TabRootPlaceholder inherits Rectangle {
             label: root.open-label;
             clicked => {
                 Nav.push-page();
+            }
+        }
+
+        if root.debug-controls: VerticalLayout {
+            spacing: Palette.spacing-unit * 2;
+
+            // What the tokens are right now, so the switcher's effect is legible on
+            // one screen: the preset's name in secondary, the mode under it.
+            Text {
+                text: root.theme-name-label;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+            }
+
+            Text {
+                text: root.mode-name-label;
+                color: Palette.text-tertiary;
+                font-size: Typography.caption;
+                font-weight: Typography.caption-weight;
+            }
+
+            PlaceholderButton {
+                width: 220px;
+                label: root.share-log-label;
+                clicked => {
+                    root.share-log();
+                }
+            }
+
+            // The switcher (07 §7.3's proof while there is no Settings screen yet):
+            // one button cycles the preset list, the other flips the mode.
+            HorizontalLayout {
+                spacing: Palette.spacing-unit * 3;
+
+                PlaceholderButton {
+                    width: 140px;
+                    label: root.theme-next-label;
+                    clicked => {
+                        root.theme-next();
+                    }
+                }
+
+                PlaceholderButton {
+                    width: 140px;
+                    label: root.mode-name-label;
+                    clicked => {
+                        root.mode-toggle();
+                    }
+                }
             }
         }
 

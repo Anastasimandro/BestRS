@@ -138,6 +138,22 @@ export component Shell inherits FocusScope {
                 title: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][Nav.current-tab];
                 open-label: Nav.open-page-label;
                 safe-top: root.safe-top;
+                // Tasks 05 and 08's probes stay on Home until Settings (17).
+                debug-controls: root.debug-controls && Nav.current-tab == 0;
+                share-log-label: root.share-log-label;
+                theme-next-label: root.theme-next-label;
+                theme-name-label: root.theme-name-label;
+                mode-name-label: root.mode-name-label;
+
+                share-log => {
+                    root.share-log();
+                }
+                theme-next => {
+                    root.theme-next();
+                }
+                mode-toggle => {
+                    root.mode-toggle();
+                }
             }
             if Nav.stack-depth > 0: PushedPagePlaceholder {
                 title: Nav.top-title;
