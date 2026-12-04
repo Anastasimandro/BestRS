@@ -79,13 +79,16 @@ export component HomePage inherits Rectangle {
     // Task 12's pull-to-refresh: the finger's pull while the feed is at the top. The
     // content follows it and a token ring sits in the gap that opens; the Flickable
     // itself cannot overscroll (Slint enables its bounce on iOS only), so the pull is
-    // observed by a SwipeGestureHandler. `Home.loading` keeps a small gap open while a
-    // refresh runs, which is where the ring pulses.
+    // observed by a SwipeGestureHandler. It sits over the title strip only: a
+    // full-page handler would eat every scroll and tap meant for the feed, because a
+    // Flickable with scrollable content captures the gesture before siblings see it.
+    // `refreshing` is a refresh of an existing feed, not the first load (the skeleton
+    // already covers that), and keeps a small gap open while it runs.
     property <length> pull: 0px;
+    property <bool> refreshing: Home.loading && Home.shelves.length > 0;
     // Only follow a recognised pull: a horizontal drag can leave a stray vertical
     // delta in `pull`, and this keeps the content from shifting on it.
-    property <length> pull-offset: Home.loading ? 56px : (puller.swiping ? min(root.pull, 96px) : 0px);
-    property <bool> refreshing: Home.loading || puller.swiping;
+    property <length> pull-offset: root.refreshing ? 56px : (puller.swiping ? min(root.pull, 96px) : 0px);
     property <bool> pulse: false;
 
     background: Palette.background;
@@ -303,15 +306,16 @@ export component HomePage inherits Rectangle {
         border-radius: 14px;
         border-width: 3px;
         border-color: Palette.accent;
-        opacity: root.refreshing ? (Home.loading && root.pulse ? 0.35 : 1.0) : 0.0;
+        opacity: (root.refreshing || puller.swiping) ? (Home.loading && root.pulse ? 0.35 : 1.0) : 0.0;
         animate opacity { duration: 150ms; }
     }
 
-    // The pull (task 12): recognised only while the feed is at the top, so scrolling is
-    // never stolen. A released swipe past 72 px refreshes the feed.
+    // The pull (task 12): a strip over the "Home" title, recognised only while the feed
+    // is at the top. Below the strip the Flickable keeps every gesture, so the shelves
+    // scroll and tap normally. A released swipe past 72 px refreshes the feed.
     puller := SwipeGestureHandler {
         width: parent.width;
-        height: parent.height;
+        height: root.safe-top + 72px;
         enabled: !Home.loading && scroll.content-y >= -1px;
         handle-swipe-down: true;
         moved => {

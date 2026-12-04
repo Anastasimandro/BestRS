@@ -328,10 +328,11 @@ impl HomeFeed {
 
     /// Starts (or restarts) the feed from the top. The shelves already on screen stay
     /// there while the refresh runs: the page only shows the skeleton when it has none.
+    /// A page still in flight stays accounted for: the backend answers out of order, so
+    /// forgetting it would let its late answer pose as the next request's page.
     pub fn begin(&mut self) {
         self.epoch += 1;
         self.continuation = None;
-        self.requested = None;
         self.view.loading = true;
         self.view.loading_more = false;
         self.view.has_more = false;
@@ -341,7 +342,6 @@ impl HomeFeed {
     /// The whole first (or refreshed) feed answered: it replaces what is on screen.
     pub fn on_home(&mut self, page: &crate::ytm::HomePage) {
         self.continuation = page.continuation.clone();
-        self.requested = None;
         self.view = home_view(page);
     }
 
@@ -349,7 +349,7 @@ impl HomeFeed {
     /// token. `None` means there is nothing to ask for; a second call while a page is in
     /// flight is one of the guards that keep pagination from duplicating.
     pub fn begin_more(&mut self) -> Option<String> {
-        if self.view.loading_more {
+        if self.view.loading_more || self.requested.is_some() {
             return None;
         }
         let token = self.continuation.clone()?;
@@ -377,11 +377,17 @@ impl HomeFeed {
     }
 
     /// A Home request failed. The shelves already shown stay (a failed refresh is a
-    /// snackbar, not a wipe); the error text is only for an empty feed.
+    /// snackbar, not a wipe); the error text is only for an empty feed. A failed next
+    /// page ends paging rather than letting the end-of-feed timer retry it every tick;
+    /// a refresh starts it again.
     pub fn on_error(&mut self, message: &str) {
+        let failed_page = self.view.loading_more;
         self.view.loading = false;
         self.view.loading_more = false;
         self.requested = None;
+        if failed_page {
+            self.view.has_more = false;
+        }
         if self.view.shelves.is_empty() {
             self.view.error = Some(message.to_owned());
         }
@@ -727,6 +733,38 @@ mod tests {
         // The stale answer lands now.
         feed.on_home_more(&home_page(&["Stale"], Some("t10")));
         assert_eq!(shelf_titles(&feed), ["Fresh"], "the stale page is not appended to the fresh feed");
+    }
+
+    #[test]
+    fn a_late_page_cannot_pose_as_the_one_asked_after_a_refresh() {
+        let mut feed = HomeFeed::loading();
+        feed.on_home(&home_page(&["A"], Some("t1")));
+        assert_eq!(feed.begin_more().as_deref(), Some("t1"));
+        // The user refreshes while that page is still on the wire.
+        feed.begin();
+        feed.on_home(&home_page(&["Fresh"], Some("t9")));
+        // The next page waits for the old answer: the backend answers out of order, so
+        // issuing it now would let the old page pose as the new one.
+        assert!(feed.begin_more().is_none());
+        feed.on_home_more(&home_page(&["Stale"], Some("t10")));
+        assert_eq!(shelf_titles(&feed), ["Fresh"], "the late page is dropped");
+        assert_eq!(feed.begin_more().as_deref(), Some("t9"), "the slot is free again");
+    }
+
+    #[test]
+    fn a_failed_page_stops_paging_without_losing_the_shelves() {
+        let mut feed = HomeFeed::loading();
+        feed.on_home(&home_page(&["A"], Some("t1")));
+        assert_eq!(feed.begin_more().as_deref(), Some("t1"));
+        feed.on_error("the page did not arrive");
+        assert!(!feed.view.loading_more);
+        assert!(!feed.view.has_more, "a failed page ends the retry loop");
+        assert_eq!(feed.view.shelves.len(), 1, "the shelves above it stay");
+        assert!(feed.view.error.is_none(), "an existing feed is not replaced by an error");
+        // A refresh starts paging again.
+        feed.begin();
+        feed.on_home(&home_page(&["A"], Some("t2")));
+        assert!(feed.view.has_more);
     }
 
     #[test]
