@@ -35,6 +35,13 @@ pub mod android_controller;
 #[cfg(any(target_os = "android", test))]
 #[path = "android/components.rs"]
 pub mod android_components;
+/// The Android artwork pipeline (task 11): download, decode at screen size, memory and
+/// disk cache, and the precomputed blur of 07 §3. Like the controller it keeps Slint out
+/// of its types (it returns RGBA), so the pure half compiles for the host and is tested
+/// in `cargo test`; the download/cache half is Android-only.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/images.rs"]
+pub mod android_images;
 mod hls;
 mod proxy;
 #[cfg(not(target_os = "android"))]

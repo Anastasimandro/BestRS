@@ -5,8 +5,8 @@
 //! `platform` holds what the system hands Rust over JNI: the app's folders (03), the UI
 //! configuration the token system needs (08), the wake lock and the network (06-07).
 //! `diagnostics` holds the log, the panic files and the share sheet (05). `controller`
-//! holds the shell's navigation state (09); the image pipeline and the `Req`/`Resp`
-//! bridge arrive with their tasks (11).
+//! holds the shell's navigation state (09) and the `Req`/`Resp` bridge with Home (11);
+//! `images` is the artwork pipeline and the precomputed blur (11).
 
 pub mod diagnostics;
 pub mod platform;
@@ -20,3 +20,6 @@ pub use crate::android_controller as controller;
 /// The component library's strings (task 10): every visible label the gallery and the
 /// shell's mini player show, through tr!.
 pub use crate::android_components as components;
+/// The artwork pipeline (task 11): download, decode at screen size, memory and disk
+/// cache, and the precomputed blur of 07 §3.
+pub use crate::android_images as images;

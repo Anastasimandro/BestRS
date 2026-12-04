@@ -30,3 +30,14 @@ export struct SheetItem {
     destructive: bool,
     enabled: bool,
 }
+
+// A song row as the lists show it (task 11): the shared shape of Home's song shelves,
+// the 5,000-row stress list, and the album, playlist and library lists of tasks 15-16.
+// `duration` is already formatted by the controller; `artwork` is empty until the image
+// pipeline hands the decoded picture over.
+export struct RowItem {
+    title: string,
+    artist: string,
+    duration: string,
+    artwork: image,
+}

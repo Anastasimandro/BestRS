@@ -557,48 +557,25 @@ fn network_state() -> Result<(bool, bool), jni::errors::Error> {
 }
 
 /// The network backend, spawned once: the tokio runtime and API client every page, the
-/// stream resolver and the downloads use (02 §5). In a static for the same reason as the
-/// audio engine: its runtime ends when its last handle drops, and the controller (task 11)
-/// will take a clone from here instead of owning the only one.
-pub fn start_backend(audio: &AudioHandle) -> Option<&'static Backend> {
-    static BACKEND: OnceLock<Option<Backend>> = OnceLock::new();
-    BACKEND
-        .get_or_init(|| {
-            let (tx, rx) = unbounded();
-            // The wake hook is the desktop's (it keeps the machine from sleeping while a
-            // song plays); Android holds a wake lock instead (`platform::watch_awake`).
-            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
-            match Backend::new(data_dir().to_path_buf(), tx, audio.clone(), wake) {
-                Ok(backend) => {
-                    log_responses(rx);
-                    log::info!("backend: network runtime ready, waiting for requests");
-                    Some(backend)
-                }
-                Err(e) => {
-                    log::error!("backend: couldn't start the network runtime: {e:#}");
-                    None
-                }
-            }
-        })
-        .as_ref()
-}
-
-/// Logs what comes back until the controller (task 11) takes the channel: with no page to
-/// load yet, the log is the only consumer, and it is how a request's outcome on the phone
-/// is seen. It also keeps the channel from filling up.
-fn log_responses(rx: Receiver<Resp>) {
-    let spawned = std::thread::Builder::new().name("resp-log".into()).spawn(move || {
-        while let Ok(resp) = rx.recv() {
-            match resp {
-                Resp::Error(message) => log::warn!("backend: error: {message}"),
-                Resp::Home(page) => log::info!("backend: Home: {} shelves", page.shelves.len()),
-                Resp::Search(found) => log::info!("backend: search \"{}\": {} songs", found.query, found.tracks.len()),
-                _ => log::debug!("backend: an answer arrived"),
-            }
+/// stream resolver and the downloads use (02 §5). It is handed back with the channel its
+/// answers arrive on: the controller (task 11) owns both, drains them on the UI thread
+/// and keeps the runtime alive for the window's lifetime. No logging thread second-guesses
+/// the bridge any more.
+#[allow(private_interfaces)]
+pub fn start_backend(audio: &AudioHandle) -> Option<(Backend, Receiver<Resp>)> {
+    let (tx, rx) = unbounded();
+    // The wake hook is the desktop's (it keeps the machine from sleeping while a song
+    // plays); Android holds a wake lock instead (`platform::watch_awake`).
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+    match Backend::new(data_dir().to_path_buf(), tx, audio.clone(), wake) {
+        Ok(backend) => {
+            log::info!("backend: network runtime ready, waiting for requests");
+            Some((backend, rx))
         }
-    });
-    if spawned.is_err() {
-        log::warn!("backend: couldn't spawn the response log thread");
+        Err(e) => {
+            log::error!("backend: couldn't start the network runtime: {e:#}");
+            None
+        }
     }
 }
 

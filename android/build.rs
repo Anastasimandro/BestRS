@@ -7,6 +7,8 @@ fn main() {
     // it and the pages share.
     let shell_slint = manifest_dir.join("../ui/android/shell.slint");
     let nav_slint = manifest_dir.join("../ui/android/nav.slint");
+    // Home and the shared virtualised list (task 11).
+    let home_slint = manifest_dir.join("../ui/android/home.slint");
     let components_dir = manifest_dir.join("../ui/android/components");
     let theme_dir = manifest_dir.join("../ui/android/theme");
     let fonts_dir = manifest_dir.join("../assets/fonts");
@@ -15,6 +17,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", palette_slint.display());
     println!("cargo:rerun-if-changed={}", shell_slint.display());
     println!("cargo:rerun-if-changed={}", nav_slint.display());
+    println!("cargo:rerun-if-changed={}", home_slint.display());
     // The component library (task 10): every file under ui/android/components.
     println!("cargo:rerun-if-changed={}", components_dir.display());
     // The typography global and the Inter cuts it embed (task 08).

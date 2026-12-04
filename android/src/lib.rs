@@ -9,6 +9,12 @@
 
 slint::include_modules!();
 
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use slint::{ModelRc, SharedString, VecModel};
+
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     // Logs first, so that everything below reaches logcat under the `bestrs` tag
@@ -43,16 +49,26 @@ fn android_main(app: slint::android::AndroidApp) {
     // Task 07: the network. The proxy setting is settled first (always direct on Android:
     // there is no proxy screen, and the system one doesn't reach rustls), then the
     // watcher that says whether the phone is online, then the runtime every request runs
-    // on. The controller (task 11) takes the backend from `start_backend`; until then its
-    // answers are logged, which is the on-device proof for this task.
+    // on.
     ytm_rs::android::platform::start_network();
-    if let Some(_backend) = ytm_rs::android::platform::start_backend(_audio) {
-        // Only when `adb shell run-as io.bestrs touch files/network-self-check` asked:
-        // one Home request through the real wait-and-retry path, from start to end
-        // (`adb logcat -s bestrs`). Debug builds only, never in release.
-        #[cfg(debug_assertions)]
-        ytm_rs::android::platform::network_self_check(_backend);
-    }
+    // Task 11: the bridge. The backend hands its answers to the controller, which drains
+    // them on the UI thread (02 §3); the image pipeline shares the same runtime. The
+    // controller keeps the last backend handle, so the runtime lives as long as the
+    // window does.
+    let (controller, images) = match ytm_rs::android::platform::start_backend(_audio) {
+        Some((backend, responses)) => {
+            // Only when `adb shell run-as io.bestrs touch files/network-self-check` asked:
+            // one Home request through the real wait-and-retry path, from start to end
+            // (`adb logcat -s bestrs`). Debug builds only, never in release.
+            #[cfg(debug_assertions)]
+            ytm_rs::android::platform::network_self_check(&backend);
+            let images = Rc::new(ytm_rs::android::images::ImagePipeline::new(&backend));
+            let controller =
+                Rc::new(ytm_rs::android::controller::Controller::new(backend, responses));
+            (Some(controller), Some(images))
+        }
+        None => (None, None),
+    };
 
     // Task 04's on-device proof, until login (task 23) gives the vault a real user:
     // plants, reads back, then deletes a probe secret, so `adb logcat -s bestrs` and
@@ -123,6 +139,19 @@ fn android_main(app: slint::android::AndroidApp) {
     // Task 10's gallery strings. They are read once, before the window runs; the
     // page itself is only pushed by the debug probe below (release never reaches it).
     apply_gallery(&window);
+
+    // Task 11's Home strings. The feed's own titles come from YouTube Music; these are
+    // the app's words for the retry, the empty state and the debug stress probe.
+    {
+        let labels = ytm_rs::android::controller::home_labels();
+        let home = window.global::<Home>();
+        home.set_title_label(labels.title.into());
+        home.set_retry_label(labels.retry.into());
+        home.set_see_all_label(labels.see_all.into());
+        home.set_menu_label(labels.menu.into());
+        home.set_empty_label(labels.empty.into());
+        home.set_stress_label(labels.stress.into());
+    }
     {
         let nav = nav.clone();
         let weak = window.as_weak();
@@ -170,6 +199,56 @@ fn android_main(app: slint::android::AndroidApp) {
         });
     }
 
+    // Task 11: Home's callbacks and its first paint. `publish_home` reads the controller's
+    // view and asks the image pipeline for whatever artwork is missing; the frame timer
+    // below repaints when the network or an image has answered.
+    if let (Some(controller), Some(images)) = (controller.as_ref(), images.as_ref()) {
+        publish_home(&window, controller, images);
+
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Home>().on_chip_clicked(move |index| {
+                controller.select_chip(index.max(0) as usize);
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Home>().on_retry(move || {
+                controller.request_home();
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                }
+            });
+        }
+        // The album/playlist/artist pages (task 15) and playback (tasks 18-22) consume
+        // these taps; until then they are logged, so the bridge is visible on the device.
+        window.global::<Home>().on_shelf_item_clicked(|shelf, item| {
+            log::info!("android controller: shelf {shelf} item {item} tapped");
+        });
+        window.global::<Home>().on_row_clicked(|row| {
+            log::info!("android controller: row {row} tapped");
+        });
+
+        // Task 11's on-device proof: 5,000 rows through the virtualised list. Debug builds
+        // only, like the probes above; release never lays the button out nor wires this.
+        #[cfg(debug_assertions)]
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            let nav = nav.clone();
+            window.global::<Home>().on_open_stress(move || {
+                controller.load_stress(5000);
+                nav.push_track_list();
+                if let Some(window) = weak.upgrade() {
+                    publish_nav(&nav, &window.global::<Nav>());
+                    publish_list(&window, &controller, &images);
+                }
+            });
+        }
+    }
+
     // Task 08's on-device proof, debug builds only (the same idea as tasks 04-07): the
     // switcher on the screen cycles the preset list and flips light/dark, so a theme
     // switch is seen live while there is no Settings screen yet (07 §7.3). Release
@@ -199,6 +278,39 @@ fn android_main(app: slint::android::AndroidApp) {
             apply_theme(&window, &ytm_rs::android::theme::presets()[index], !dark);
         });
     }
+
+    // Task 11's bridge clock. It drains the backend's answers and checks whether an
+    // image arrived roughly thirty times a second; it does no JNI and nothing else, and
+    // the Slint scene repaints only when the published model actually changed (02 §3).
+    // Kept in a local so the timer lives for the whole event loop.
+    let _frame_timer = if let (Some(controller), Some(images)) = (controller, images) {
+        let weak = window.as_weak();
+        let timer = slint::Timer::default();
+        // Artwork arrives in bursts (six downloads at a time). Republishing the Home
+        // model per picture would replace the shelves under the finger, so a burst is
+        // coalesced: the page is rewritten once it has been quiet for 250 ms. A new
+        // backend answer (a chip, a retry) is published at once.
+        let mut artwork_pending = false;
+        let mut artwork_quiet_since = std::time::Instant::now();
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
+            let changed = controller.drain();
+            if images.take_dirty() {
+                artwork_pending = true;
+                artwork_quiet_since = std::time::Instant::now();
+            }
+            let artwork_ready =
+                artwork_pending && artwork_quiet_since.elapsed() >= Duration::from_millis(250);
+            if changed || artwork_ready {
+                artwork_pending = false;
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                }
+            }
+        });
+        Some(timer)
+    } else {
+        None
+    };
 
     if let Err(error) = window.run() {
         log::error!("Slint event loop failed: {error}");
@@ -291,4 +403,117 @@ fn apply_gallery(window: &MainWindow) {
     let tabs: Vec<slint::SharedString> =
         ytm_rs::android::controller::tab_labels().iter().map(|s| slint::SharedString::from(*s)).collect();
     gallery.set_tab_labels(slint::ModelRc::new(slint::VecModel::from(tabs)));
+}
+
+/// Writes the controller's Home view into the `Home` global (task 11). Each card and row
+/// carries the decoded artwork if the pipeline already has it; the misses are requested
+/// as a side effect and arrive on a later frame. A local cache keeps one `slint::Image`
+/// per URL, so the same cover shown in two shelves is copied once and shared.
+fn publish_home(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    use ytm_rs::android::controller::HomeSection;
+
+    let view = controller.home();
+    let mut cache = HashMap::new();
+    let shelves: Vec<HomeShelf> = view
+        .shelves
+        .iter()
+        .map(|shelf| match &shelf.section {
+            HomeSection::Cards(cards) => {
+                let items: Vec<ShelfItem> = cards
+                    .iter()
+                    .map(|card| ShelfItem {
+                        title: card.title.as_str().into(),
+                        subtitle: card.subtitle.as_str().into(),
+                        artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), 144),
+                    })
+                    .collect();
+                HomeShelf {
+                    title: shelf.title.as_str().into(),
+                    kind: 0,
+                    cards: ModelRc::new(VecModel::from(items)),
+                    rows: ModelRc::new(VecModel::from(Vec::<RowItem>::new())),
+                }
+            }
+            HomeSection::Songs(rows) => {
+                let items: Vec<RowItem> = rows
+                    .iter()
+                    .map(|row| RowItem {
+                        title: row.title.as_str().into(),
+                        artist: row.artist.as_str().into(),
+                        duration: row.duration.as_str().into(),
+                        artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), 48),
+                    })
+                    .collect();
+                HomeShelf {
+                    title: shelf.title.as_str().into(),
+                    kind: 1,
+                    cards: ModelRc::new(VecModel::from(Vec::<ShelfItem>::new())),
+                    rows: ModelRc::new(VecModel::from(items)),
+                }
+            }
+        })
+        .collect();
+
+    let home = window.global::<Home>();
+    home.set_loading(view.loading);
+    home.set_error(view.error.unwrap_or_default().into());
+    home.set_selected_chip(view.chips.iter().position(|chip| chip.selected).map_or(-1, |i| i as i32));
+    let chips: Vec<SharedString> = view.chips.iter().map(|chip| chip.title.as_str().into()).collect();
+    home.set_chips(ModelRc::new(VecModel::from(chips)));
+    home.set_shelves(ModelRc::new(VecModel::from(shelves)));
+}
+
+/// Fills task 11's virtualised list (`Home.list-rows`) from the controller. Like Home, it
+/// shares one `slint::Image` per distinct thumbnail, so 5,000 rows are 5,000 cheap handles
+/// over a handful of decoded covers, not 5,000 copies of the pixels. Debug-only today
+/// (the stress probe); tasks 15-16's album and Library lists will call it for real.
+#[cfg(debug_assertions)]
+fn publish_list(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let rows = controller.list();
+    let mut cache = HashMap::new();
+    let items: Vec<RowItem> = rows
+        .iter()
+        .map(|row| RowItem {
+            title: row.title.as_str().into(),
+            artist: row.artist.as_str().into(),
+            duration: row.duration.as_str().into(),
+            artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), 48),
+        })
+        .collect();
+    let home = window.global::<Home>();
+    home.set_list_title(controller.list_title().into());
+    home.set_list_rows(ModelRc::new(VecModel::from(items)));
+}
+
+/// One decoded picture as a `slint::Image`, shared by every call site's local cache.
+fn cached_artwork(
+    cache: &mut HashMap<(Option<String>, u32), slint::Image>,
+    images: &ytm_rs::android::images::ImagePipeline,
+    url: Option<&str>,
+    px: u32,
+) -> slint::Image {
+    let key = (url.map(str::to_owned), px);
+    if let Some(image) = cache.get(&key) {
+        return image.clone();
+    }
+    let image = match url.and_then(|url| images.get(url, px)) {
+        Some(decoded) => slint::Image::from_rgba8(
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                &decoded.rgba,
+                decoded.width,
+                decoded.height,
+            ),
+        ),
+        None => slint::Image::default(),
+    };
+    cache.insert(key, image.clone());
+    image
 }
