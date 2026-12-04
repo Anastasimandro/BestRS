@@ -79,16 +79,18 @@ export component HomePage inherits Rectangle {
     // Task 12's pull-to-refresh: the finger's pull while the feed is at the top. The
     // content follows it and a token ring sits in the gap that opens; the Flickable
     // itself cannot overscroll (Slint enables its bounce on iOS only), so the pull is
-    // observed by a SwipeGestureHandler. It sits over the title strip only: a
-    // full-page handler would eat every scroll and tap meant for the feed, because a
-    // Flickable with scrollable content captures the gesture before siblings see it.
-    // `refreshing` is a refresh of an existing feed, not the first load (the skeleton
-    // already covers that), and keeps a small gap open while it runs.
+    // observed by a TouchArea over the title strip. It has to be a TouchArea, not a
+    // SwipeGestureHandler: the handler only intercepts a move while the finger is
+    // still inside its geometry, so a coarse first move (or a pull started near the
+    // strip's edge) leaves it and cancels. A TouchArea grabs the press and keeps
+    // receiving moves outside its bounds. The strip is narrow because a full-page
+    // grabber would eat every scroll and tap meant for the feed; below it the
+    // Flickable keeps every gesture. `refreshing` is a refresh of an existing feed,
+    // not the first load (the skeleton already covers that), and keeps a small gap
+    // open while it runs.
     property <length> pull: 0px;
     property <bool> refreshing: Home.loading && Home.shelves.length > 0;
-    // Only follow a recognised pull: a horizontal drag can leave a stray vertical
-    // delta in `pull`, and this keeps the content from shifting on it.
-    property <length> pull-offset: root.refreshing ? 56px : (puller.swiping ? min(root.pull, 96px) : 0px);
+    property <length> pull-offset: root.refreshing ? 56px : (root.pull > 0px ? min(root.pull, 96px) : 0px);
     property <bool> pulse: false;
 
     background: Palette.background;
@@ -306,29 +308,33 @@ export component HomePage inherits Rectangle {
         border-radius: 14px;
         border-width: 3px;
         border-color: Palette.accent;
-        opacity: (root.refreshing || puller.swiping) ? (Home.loading && root.pulse ? 0.35 : 1.0) : 0.0;
+        opacity: (root.refreshing || root.pull > 0px) ? (Home.loading && root.pulse ? 0.35 : 1.0) : 0.0;
         animate opacity { duration: 150ms; }
     }
 
-    // The pull (task 12): a strip over the "Home" title, recognised only while the feed
-    // is at the top. Below the strip the Flickable keeps every gesture, so the shelves
-    // scroll and tap normally. A released swipe past 72 px refreshes the feed.
-    puller := SwipeGestureHandler {
+    // The pull (task 12): a strip over the "Home" title. The TouchArea grabs the press
+    // and follows the finger even after it leaves the strip; only while the feed is at
+    // the top, so the Flickable keeps every gesture when the feed is scrolled. A
+    // released pull past 72 px refreshes the feed.
+    puller := TouchArea {
         width: parent.width;
         height: root.safe-top + 72px;
         enabled: !Home.loading && scroll.content-y >= -1px;
-        handle-swipe-down: true;
         moved => {
-            root.pull = max(0px, self.current-position.y - self.pressed-position.y);
+            root.pull = max(0px, self.mouse-y - self.pressed-y);
         }
-        swiped => {
-            if (root.pull > 72px) {
-                Home.refresh();
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up) {
+                // The release position is fresher than the last `moved` callback, so
+                // decide on it (a pull can end on a move the page never saw as such).
+                if (self.mouse-y - self.pressed-y > 72px) {
+                    Home.refresh();
+                }
+                root.pull = 0px;
             }
-            root.pull = 0px;
-        }
-        cancelled => {
-            root.pull = 0px;
+            if (event.kind == PointerEventKind.cancel) {
+                root.pull = 0px;
+            }
         }
     }
 }
