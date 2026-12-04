@@ -327,7 +327,7 @@ export component HomePage inherits Rectangle {
         y: 0;
         width: parent.width;
         height: root.safe-top + 72px;
-        enabled: !Home.loading;
+        enabled: !Home.loading && scroll.content-y >= -1px;
         moved => {
             root.pull = max(0px, self.mouse-y - self.pressed-y);
         }
