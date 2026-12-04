@@ -183,12 +183,17 @@ pub struct HomeShelfView {
 }
 
 /// Home in the shape the Slint page wants: the chip row and the shelves, plus the
-/// loading/error state the page shows when there is nothing else.
+/// loading/error state the page shows when there is nothing else and, for task 12's
+/// pagination, whether a next page exists and one is on its way.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HomeView {
     pub chips: Vec<ChipView>,
     pub shelves: Vec<HomeShelfView>,
     pub loading: bool,
+    /// A next page was asked for and has not answered yet.
+    pub loading_more: bool,
+    /// YouTube Music sent a continuation token: there is at least one more page.
+    pub has_more: bool,
     pub error: Option<String>,
 }
 
@@ -218,6 +223,8 @@ pub(crate) fn home_view(page: &crate::ytm::HomePage) -> HomeView {
             .collect(),
         shelves: page.shelves.iter().map(shelf_view).collect(),
         loading: false,
+        loading_more: false,
+        has_more: page.continuation.is_some(),
         error: None,
     }
 }
@@ -227,7 +234,19 @@ fn shelf_view(shelf: &Shelf) -> HomeShelfView {
         ShelfKind::Cards(cards) => HomeSection::Cards(cards.iter().map(card_view).collect()),
         ShelfKind::Songs { tracks, .. } => HomeSection::Songs(tracks.iter().map(row_view).collect()),
     };
-    HomeShelfView { title: shelf.title.clone(), section }
+    HomeShelfView { title: shelf_title(&shelf.title), section }
+}
+
+/// YouTube Music's own shelf names, translated like the desktop's `browse_label`; any
+/// other title (a mood, a mix, a chart) is data and stays as it arrives. "Listen again"
+/// is the "continue listening" shelf of the task's description.
+fn shelf_title(title: &str) -> String {
+    match title {
+        "Listen again" => crate::tr!("nav-listen-again").to_owned(),
+        "Quick picks" => crate::tr!("nav-quick-picks").to_owned(),
+        "Your mixes" => crate::tr!("nav-your-mixes").to_owned(),
+        other => other.to_owned(),
+    }
 }
 
 fn card_view(card: &Card) -> HomeCardView {
@@ -285,6 +304,90 @@ pub fn home_labels() -> HomeLabels {
     }
 }
 
+/// The Home feed's pagination state (task 12): the view the page binds plus the
+/// continuation token and the in-flight guard. Pure Rust — no Slint and no JNI — so the
+/// host tests below drive the whole state machine (02 §12).
+#[derive(Default)]
+pub struct HomeFeed {
+    view: HomeView,
+    /// The token for the page after the ones loaded; `None` means the feed is complete.
+    continuation: Option<String>,
+    /// The token sent while a page is in flight; `None` when nothing was asked.
+    requested: Option<String>,
+    /// Bumped by every `Req::Home`; a `HomeMore` from an older epoch is stale.
+    epoch: u64,
+    /// The epoch the in-flight `HomeMore` was issued at.
+    more_epoch: u64,
+}
+
+impl HomeFeed {
+    /// A feed with its first page still loading.
+    pub fn loading() -> Self {
+        Self { view: HomeView { loading: true, ..HomeView::default() }, ..Self::default() }
+    }
+
+    /// Starts (or restarts) the feed from the top. The shelves already on screen stay
+    /// there while the refresh runs: the page only shows the skeleton when it has none.
+    pub fn begin(&mut self) {
+        self.epoch += 1;
+        self.continuation = None;
+        self.requested = None;
+        self.view.loading = true;
+        self.view.loading_more = false;
+        self.view.has_more = false;
+        self.view.error = None;
+    }
+
+    /// The whole first (or refreshed) feed answered: it replaces what is on screen.
+    pub fn on_home(&mut self, page: &crate::ytm::HomePage) {
+        self.continuation = page.continuation.clone();
+        self.requested = None;
+        self.view = home_view(page);
+    }
+
+    /// Asks for the next page when there is one and none is in flight, returning its
+    /// token. `None` means there is nothing to ask for; a second call while a page is in
+    /// flight is one of the guards that keep pagination from duplicating.
+    pub fn begin_more(&mut self) -> Option<String> {
+        if self.view.loading_more {
+            return None;
+        }
+        let token = self.continuation.clone()?;
+        self.requested = Some(token.clone());
+        self.more_epoch = self.epoch;
+        self.view.loading_more = true;
+        Some(token)
+    }
+
+    /// The next page answered: its shelves are appended, never replacing the ones above.
+    /// A page from before the last refresh is dropped, and a page whose token did not
+    /// advance stops pagination instead of asking for the same page forever.
+    pub fn on_home_more(&mut self, page: &crate::ytm::HomePage) {
+        self.view.loading_more = false;
+        let Some(requested) = self.requested.take() else { return };
+        if self.more_epoch != self.epoch {
+            log::debug!("android controller: a HomeMore page from before the last refresh");
+            return;
+        }
+        self.view.shelves.extend(page.shelves.iter().map(shelf_view));
+        // Only advance when YouTube actually moved the cursor; a repeated token would
+        // otherwise ask for and append the same page again.
+        self.continuation = page.continuation.clone().filter(|next| *next != requested);
+        self.view.has_more = self.continuation.is_some();
+    }
+
+    /// A Home request failed. The shelves already shown stay (a failed refresh is a
+    /// snackbar, not a wipe); the error text is only for an empty feed.
+    pub fn on_error(&mut self, message: &str) {
+        self.view.loading = false;
+        self.view.loading_more = false;
+        self.requested = None;
+        if self.view.shelves.is_empty() {
+            self.view.error = Some(message.to_owned());
+        }
+    }
+}
+
 /// The bridge (task 11): the backend's answers drained on the UI thread, Home mapped to
 /// [`HomeView`], and the 5,000-row probe that proves the virtualised list.
 ///
@@ -295,7 +398,7 @@ pub fn home_labels() -> HomeLabels {
 pub struct Controller {
     backend: Backend,
     responses: Receiver<Resp>,
-    home: RefCell<HomeView>,
+    feed: RefCell<HomeFeed>,
     list: RefCell<Vec<HomeRowView>>,
     list_title: RefCell<String>,
     changed: Cell<bool>,
@@ -310,7 +413,7 @@ impl Controller {
         let controller = Self {
             backend,
             responses,
-            home: RefCell::new(HomeView { loading: true, ..HomeView::default() }),
+            feed: RefCell::new(HomeFeed::loading()),
             list: RefCell::new(Vec::new()),
             list_title: RefCell::new(String::new()),
             changed: Cell::new(false),
@@ -321,25 +424,29 @@ impl Controller {
 
     /// Asks for the default Home feed again (first fill, retry, pull-to-refresh).
     pub fn request_home(&self) {
+        self.feed.borrow_mut().begin();
         self.backend.request(Req::Home(None));
-        let mut home = self.home.borrow_mut();
-        home.loading = true;
-        home.error = None;
-        drop(home);
         self.changed.set(true);
     }
 
     /// A chip was tapped: filter by its params, or clear the filter when it was already
     /// selected (YouTube Music's own behaviour).
     pub fn select_chip(&self, index: usize) {
-        let Some(chip) = self.home.borrow().chips.get(index).cloned() else { return };
+        let Some(chip) = self.feed.borrow().view.chips.get(index).cloned() else { return };
         let params = if chip.selected { None } else { chip.params.clone() };
+        self.feed.borrow_mut().begin();
         self.backend.request(Req::Home(params));
-        let mut home = self.home.borrow_mut();
-        home.loading = true;
-        home.error = None;
-        drop(home);
         self.changed.set(true);
+    }
+
+    /// Asks for the next Home page when the page's finger reached the end of the feed
+    /// (task 12). The guard in [`HomeFeed`] makes a repeated call while a page is in
+    /// flight a no-op, which is what keeps pagination from duplicating.
+    pub fn request_home_more(&self) {
+        if let Some(token) = self.feed.borrow_mut().begin_more() {
+            self.backend.request(Req::HomeMore(token));
+            self.changed.set(true);
+        }
     }
 
     /// Drains what the backend answered since the last call. The caller repaints when
@@ -348,19 +455,16 @@ impl Controller {
         let mut changed = self.changed.replace(false);
         while let Ok(response) = self.responses.try_recv() {
             match response {
-                Resp::Home(page) | Resp::HomeMore(page) => {
-                    *self.home.borrow_mut() = home_view(&page);
+                Resp::Home(page) => {
+                    self.feed.borrow_mut().on_home(&page);
+                    changed = true;
+                }
+                Resp::HomeMore(page) => {
+                    self.feed.borrow_mut().on_home_more(&page);
                     changed = true;
                 }
                 Resp::Error(message) => {
-                    let mut home = self.home.borrow_mut();
-                    home.loading = false;
-                    // Keep shelves that are already on screen: a failed refresh is a
-                    // snackbar, not a wipe (02 §11).
-                    if home.shelves.is_empty() {
-                        home.error = Some(message.clone());
-                    }
-                    drop(home);
+                    self.feed.borrow_mut().on_error(&message);
                     log::warn!("android controller: {message}");
                     changed = true;
                 }
@@ -371,7 +475,7 @@ impl Controller {
     }
 
     pub fn home(&self) -> HomeView {
-        self.home.borrow().clone()
+        self.feed.borrow().view.clone()
     }
 
     pub fn list(&self) -> Vec<HomeRowView> {
@@ -387,7 +491,7 @@ impl Controller {
     /// Home has them, so the list exercises the same image cache as the page; otherwise
     /// it still renders, with the row placeholder.
     pub fn load_stress(&self, count: usize) {
-        let songs = self.home.borrow().songs();
+        let songs = self.feed.borrow().view.songs();
         let mut rows = Vec::with_capacity(count);
         for index in 0..count {
             let row = match songs.get(index % songs.len().max(1)) {
@@ -553,5 +657,98 @@ mod tests {
         assert_eq!(duration_label(Some(0)), "0:00");
         assert_eq!(duration_label(Some(245)), "4:05");
         assert_eq!(duration_label(Some(3723)), "1:02:03");
+    }
+
+    /// A Home answer with one song shelf per title and the given continuation.
+    fn home_page(titles: &[&str], continuation: Option<&str>) -> crate::ytm::HomePage {
+        crate::ytm::HomePage {
+            chips: vec![],
+            shelves: titles
+                .iter()
+                .map(|title| Shelf {
+                    title: (*title).into(),
+                    strapline: None,
+                    strap_thumb: None,
+                    own: false,
+                    kind: ShelfKind::Songs { tracks: Vec::new(), rows: 4 },
+                })
+                .collect(),
+            continuation: continuation.map(str::to_owned),
+        }
+    }
+
+    fn shelf_titles(feed: &HomeFeed) -> Vec<&str> {
+        feed.view.shelves.iter().map(|s| s.title.as_str()).collect()
+    }
+
+    #[test]
+    fn pagination_appends_instead_of_replacing() {
+        let mut feed = HomeFeed::loading();
+        assert!(feed.view.loading);
+        feed.on_home(&home_page(&["Listen again"], Some("t1")));
+        assert!(!feed.view.loading);
+        assert!(feed.view.has_more, "a continuation means another page");
+
+        assert_eq!(feed.begin_more().as_deref(), Some("t1"));
+        assert!(feed.view.loading_more);
+        assert!(feed.begin_more().is_none(), "a page is already in flight");
+
+        feed.on_home_more(&home_page(&["Quick picks"], Some("t2")));
+        assert!(!feed.view.loading_more);
+        assert_eq!(shelf_titles(&feed), ["Listen again", "Quick picks"], "the new page is appended, the old one stays");
+
+        assert_eq!(feed.begin_more().as_deref(), Some("t2"));
+        feed.on_home_more(&home_page(&["A mix"], None));
+        assert!(!feed.view.has_more, "the last page ends the feed");
+        assert_eq!(feed.view.shelves.len(), 3);
+        assert!(feed.begin_more().is_none(), "nothing left to ask for");
+    }
+
+    #[test]
+    fn a_continuation_that_does_not_advance_stops_paging_without_duplicating() {
+        let mut feed = HomeFeed::loading();
+        feed.on_home(&home_page(&["A"], Some("t1")));
+        assert_eq!(feed.begin_more().as_deref(), Some("t1"));
+        // YouTube answers the same cursor: advancing would ask for the same page again.
+        feed.on_home_more(&home_page(&["B"], Some("t1")));
+        assert_eq!(shelf_titles(&feed), ["A", "B"]);
+        assert!(!feed.view.has_more);
+        assert!(feed.begin_more().is_none());
+    }
+
+    #[test]
+    fn a_refresh_drops_a_page_that_was_already_in_flight() {
+        let mut feed = HomeFeed::loading();
+        feed.on_home(&home_page(&["A"], Some("t1")));
+        assert_eq!(feed.begin_more().as_deref(), Some("t1"));
+        // The user pulls to refresh before the next page answers.
+        feed.begin();
+        feed.on_home(&home_page(&["Fresh"], Some("t9")));
+        // The stale answer lands now.
+        feed.on_home_more(&home_page(&["Stale"], Some("t10")));
+        assert_eq!(shelf_titles(&feed), ["Fresh"], "the stale page is not appended to the fresh feed");
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_shelves_and_only_names_an_empty_error() {
+        let mut feed = HomeFeed::loading();
+        feed.on_home(&home_page(&["A"], Some("t1")));
+        feed.begin();
+        feed.on_error("the network is gone");
+        assert_eq!(feed.view.shelves.len(), 1, "a failed refresh is not a wipe");
+        assert!(feed.view.error.is_none(), "the shelves keep the page");
+
+        let mut empty = HomeFeed::loading();
+        empty.begin();
+        empty.on_error("nothing, and no network");
+        assert!(empty.view.error.is_some(), "an empty feed shows the reason");
+    }
+
+    #[test]
+    fn shelf_titles_translate_the_known_youtube_names() {
+        assert_eq!(shelf_title("Listen again"), crate::tr!("nav-listen-again"));
+        assert_eq!(shelf_title("Quick picks"), crate::tr!("nav-quick-picks"));
+        assert_eq!(shelf_title("Your mixes"), crate::tr!("nav-your-mixes"));
+        assert_eq!(shelf_title("Christmas hits"), "Christmas hits", "a data title stays as it arrives");
     }
 }

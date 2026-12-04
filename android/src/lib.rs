@@ -223,6 +223,28 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
+        // Task 12: pull-to-refresh restarts the feed (the shelves stay until the answer
+        // replaces them), and reaching the end of the feed asks for the next page, which
+        // is appended. Both republish at once so the pull ring and the end-of-feed
+        // indicator follow the tap without waiting for the backend.
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Home>().on_refresh(move || {
+                controller.request_home();
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Home>().on_load_more(move || {
+                controller.request_home_more();
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                }
+            });
+        }
         // The album/playlist/artist pages (task 15) and playback (tasks 18-22) consume
         // these taps; until then they are logged, so the bridge is visible on the device.
         window.global::<Home>().on_shelf_item_clicked(|shelf, item| {
@@ -460,6 +482,8 @@ fn publish_home(
 
     let home = window.global::<Home>();
     home.set_loading(view.loading);
+    home.set_loading_more(view.loading_more);
+    home.set_has_more(view.has_more);
     home.set_error(view.error.unwrap_or_default().into());
     home.set_selected_chip(view.chips.iter().position(|chip| chip.selected).map_or(-1, |i| i as i32));
     let chips: Vec<SharedString> = view.chips.iter().map(|chip| chip.title.as_str().into()).collect();
