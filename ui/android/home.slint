@@ -94,6 +94,7 @@ export component HomePage inherits Rectangle {
     property <length> pull-offset: root.refreshing ? 56px : (root.pull > 0px ? min(root.pull, 96px) : 0px);
     property <bool> pulse: false;
     property <int> downs: 0;
+    property <int> downs2: 0;
 
     background: Palette.background;
     accessible-role: none;
@@ -319,6 +320,8 @@ export component HomePage inherits Rectangle {
     // the top, so the Flickable keeps every gesture when the feed is scrolled. A
     // released pull past 72 px refreshes the feed.
     puller := TouchArea {
+        x: 0;
+        y: 0;
         width: parent.width;
         height: root.safe-top + 72px;
         enabled: !Home.loading;
@@ -354,19 +357,16 @@ export component HomePage inherits Rectangle {
         border-color: Palette.accent;
     }
     if root.debug-controls: Text {
-        x: 140px;
-        y: root.safe-top + 2px;
-        width: parent.width - 150px;
+        x: 0;
+        y: root.safe-top + 30px;
+        width: parent.width;
         height: 16px;
-        horizontal-alignment: right;
-        text: "cy " + Math.round(scroll.content-y / 1px) + " rdy " + (root.pull-ready ? 1 : 0)
-            + " p " + Math.round(root.pull / 1px)
-            + " my " + Math.round(puller.mouse-y / 1px)
+        text: "en " + (puller.enabled ? 1 : 0)
             + " py " + Math.round(puller.pressed-y / 1px)
             + " d " + root.downs
-            + " g " + Math.round(puller.width / 1px) + "x" + Math.round(puller.height / 1px)
-            + " @" + Math.round(puller.absolute-position.x / 1px) + "," + Math.round(puller.absolute-position.y / 1px)
-            + " en " + (puller.enabled ? 1 : 0);
+            + " y " + Math.round(puller.y / 1px)
+            + " ay " + Math.round(puller.absolute-position.y / 1px)
+            + " p2 " + root.downs2;
         color: Palette.text-secondary;
         font-size: Typography.caption;
     }
