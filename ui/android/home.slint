@@ -90,7 +90,6 @@ export component HomePage inherits Rectangle {
     // open while it runs.
     property <length> pull: 0px;
     property <bool> refreshing: Home.loading && Home.shelves.length > 0;
-    property <bool> pull-ready: !Home.loading && scroll.content-y >= -1px;
     property <length> pull-offset: root.refreshing ? 56px : (root.pull > 0px ? min(root.pull, 96px) : 0px);
     property <bool> pulse: false;
 
