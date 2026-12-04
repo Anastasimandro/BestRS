@@ -118,7 +118,7 @@ export component HomePage inherits Rectangle {
             if Home.loading && Home.shelves.length == 0: VerticalLayout {
                 spacing: Palette.spacing-unit * 3;
                 for i in 5: Rectangle {
-                    height: i % 2 == 0 ? 28px : 140px;
+                    height: Math.mod(i, 2) == 0 ? 28px : 140px;
                     border-radius: Palette.radius-m;
                     background: Palette.control-fill;
                 }
@@ -272,6 +272,8 @@ export component TrackListPage inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 for row[i] in Home.list-rows: TrackRow {
+                    // A ListView delegate is not stretched to the list width by itself.
+                    width: parent.width;
                     title: row.title;
                     artist: row.artist;
                     duration: row.duration;
