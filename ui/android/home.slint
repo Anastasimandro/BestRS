@@ -93,8 +93,6 @@ export component HomePage inherits Rectangle {
     property <bool> pull-ready: !Home.loading && scroll.content-y >= -1px;
     property <length> pull-offset: root.refreshing ? 56px : (root.pull > 0px ? min(root.pull, 96px) : 0px);
     property <bool> pulse: false;
-    property <int> downs: 0;
-    property <int> downs2: 0;
 
     background: Palette.background;
     accessible-role: none;
@@ -319,6 +317,11 @@ export component HomePage inherits Rectangle {
     // and follows the finger even after it leaves the strip; only while the feed is at
     // the top, so the Flickable keeps every gesture when the feed is scrolled. A
     // released pull past 72 px refreshes the feed.
+    //
+    // x and y are explicit: with no origin of its own the strip's hit area did not
+    // cover the title on device (the filter never ran, so no pull), even though it
+    // laid out at the top; pinning it to the page's corner is what makes it receive
+    // the press.
     puller := TouchArea {
         x: 0;
         y: 0;
@@ -329,9 +332,6 @@ export component HomePage inherits Rectangle {
             root.pull = max(0px, self.mouse-y - self.pressed-y);
         }
         pointer-event(event) => {
-            if (event.kind == PointerEventKind.down) {
-                root.downs += 1;
-            }
             if (event.kind == PointerEventKind.up) {
                 // The release position is fresher than the last `moved` callback, so
                 // decide on it (a pull can end on a move the page never saw as such).
@@ -344,31 +344,6 @@ export component HomePage inherits Rectangle {
                 root.pull = 0px;
             }
         }
-    }
-
-    // TEMP (task 12 verification): the pull state on screen. Remove before merging.
-    if root.debug-controls: Rectangle {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: root.safe-top + 72px;
-        background: transparent;
-        border-width: 2px;
-        border-color: Palette.accent;
-    }
-    if root.debug-controls: Text {
-        x: 0;
-        y: root.safe-top + 30px;
-        width: parent.width;
-        height: 16px;
-        text: "en " + (puller.enabled ? 1 : 0)
-            + " py " + Math.round(puller.pressed-y / 1px)
-            + " d " + root.downs
-            + " y " + Math.round(puller.y / 1px)
-            + " ay " + Math.round(puller.absolute-position.y / 1px)
-            + " p2 " + root.downs2;
-        color: Palette.text-secondary;
-        font-size: Typography.caption;
     }
 }
 
