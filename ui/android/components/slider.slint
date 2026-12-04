@@ -32,7 +32,7 @@ export component Slider inherits Rectangle {
     property <length> track-left: 12px;
     property <length> track-right: self.width - 12px;
     property <length> usable: max(1px, root.track-right - root.track-left);
-    property <length> thumb-center: root.track-left + root.usable * root.shown-value;
+    property <length> thumb-center: root.track-left + ((root.usable / 1px) * root.shown-value) * 1px;
 
     property <bool> pulse: false;
     Timer {
@@ -77,17 +77,17 @@ export component Slider inherits Rectangle {
         enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
         pointer-event(event) => {
             if (event.button != PointerEventButton.left) {
-                return reject;
+                return EventResult.reject;
             }
             if (event.kind == PointerEventKind.down) {
                 root.set-from-x(self.mouse-x);
-                return accept;
+                return EventResult.accept;
             }
             if (event.kind == PointerEventKind.up) {
                 root.dragging = false;
-                return accept;
+                return EventResult.accept;
             }
-            return reject;
+            return EventResult.reject;
         }
         moved => {
             if (self.pressed) {
