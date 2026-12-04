@@ -1,0 +1,79 @@
+// The error/undo snackbar (07 §9). The message and the action label come from tr!;
+// the loading state draws a progress line under the message, the error state marks the
+// left edge with the theme's attention colour, and the pressed state tints the action.
+//
+// The action is a 48 dp TextButton, so it is reachable with a thumb and by TalkBack.
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { ComponentState } from "types.slint";
+import { TextButton } from "common.slint";
+
+export component Snackbar inherits Rectangle {
+    in property <ComponentState> state: ComponentState.normal;
+    in property <string> message;
+    in property <string> action-label;
+    callback action();
+
+    height: 56px;
+    border-radius: Palette.radius-l;
+    background: Palette.surface-elevated;
+    opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
+    accessible-role: groupbox;
+    accessible-label: root.message;
+
+    property <bool> pulse: false;
+    Timer {
+        interval: 900ms;
+        running: root.state == ComponentState.loading;
+        triggered => {
+            root.pulse = !root.pulse;
+        }
+    }
+
+    if root.state == ComponentState.error: Rectangle {
+        x: 0;
+        y: 0;
+        width: 3px;
+        height: parent.height;
+        border-radius: 2px;
+        background: Palette.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 12px;
+
+        Text {
+            text: root.message;
+            color: Palette.text-primary;
+            font-size: Typography.subhead;
+            font-weight: Typography.subhead-weight;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+
+        TextButton {
+            label: root.action-label;
+            enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+            highlighted: root.state == ComponentState.pressed;
+            clicked => {
+                root.action();
+            }
+        }
+    }
+
+    if root.state == ComponentState.loading: Rectangle {
+        x: 16px;
+        y: parent.height - 3px;
+        width: parent.width - 32px;
+        height: 2px;
+        border-radius: 1px;
+        background: Palette.accent;
+        opacity: root.pulse ? 0.4 : 1.0;
+        animate opacity { duration: 450ms; }
+    }
+}

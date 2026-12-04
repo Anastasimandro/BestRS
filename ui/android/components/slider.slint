@@ -1,0 +1,105 @@
+// Seek and volume slider (07 §9): a 4 dp track with a large thumb, inside a 48 dp
+// target so the finger can find it on a phone (07 §10). `value` is 0..1; the page maps
+// it to milliseconds or volume. Dragging is handled by the TouchArea, not by a widget
+// from a system style, so the thin Refine track is the one thing a theme can change in
+// its colours.
+
+import { Palette } from "../palette.slint";
+import { ComponentState } from "types.slint";
+
+export component Slider inherits Rectangle {
+    // The truth stays with the caller (02 §2): dragging draws a local value for the
+    // finger and reports it through `changed`; the page writes `value` back when the
+    // engine confirms the seek, so no binding is overwritten from inside the component.
+    in property <float> value: 0.0;
+    in property <ComponentState> state: ComponentState.normal;
+    in property <string> label;
+    callback changed(float);
+
+    property <float> drag-value: 0.0;
+    property <bool> dragging: false;
+    property <float> shown-value: root.dragging ? root.drag-value : root.value;
+
+    height: 48px;
+    opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 1;
+    accessible-value-step: 0.01;
+
+    property <length> track-left: 12px;
+    property <length> track-right: self.width - 12px;
+    property <length> usable: max(1px, root.track-right - root.track-left);
+    property <length> thumb-center: root.track-left + root.usable * root.shown-value;
+
+    property <bool> pulse: false;
+    Timer {
+        interval: 900ms;
+        running: root.state == ComponentState.loading;
+        triggered => {
+            root.pulse = !root.pulse;
+        }
+    }
+
+    Rectangle {
+        x: root.track-left;
+        y: (parent.height - 4px) / 2;
+        width: root.usable;
+        height: 4px;
+        border-radius: 2px;
+        background: Palette.control-fill;
+    }
+
+    Rectangle {
+        x: root.track-left;
+        y: (parent.height - 4px) / 2;
+        width: root.thumb-center - root.track-left;
+        height: 4px;
+        border-radius: 2px;
+        background: Palette.accent;
+        opacity: root.state == ComponentState.loading ? (root.pulse ? 0.45 : 1.0) : 1.0;
+    }
+
+    Rectangle {
+        x: root.thumb-center - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.state == ComponentState.pressed || touch.pressed ? 28px : 22px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.state == ComponentState.error ? Palette.accent : Palette.text-primary;
+        animate width { duration: 120ms; }
+        animate height { duration: 120ms; }
+    }
+
+    touch := TouchArea {
+        enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+        pointer-event(event) => {
+            if (event.button != PointerEventButton.left) {
+                return reject;
+            }
+            if (event.kind == PointerEventKind.down) {
+                root.set-from-x(self.mouse-x);
+                return accept;
+            }
+            if (event.kind == PointerEventKind.up) {
+                root.dragging = false;
+                return accept;
+            }
+            return reject;
+        }
+        moved => {
+            if (self.pressed) {
+                root.set-from-x(self.mouse-x);
+            }
+        }
+    }
+
+    function set-from-x(x: length) {
+        let next = min(1.0, max(0.0, (x - root.track-left) / root.usable));
+        root.dragging = true;
+        root.drag-value = next;
+        root.changed(next);
+    }
+}

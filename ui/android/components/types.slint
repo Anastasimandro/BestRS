@@ -1,0 +1,32 @@
+// Shared types for the component library (task 10).
+//
+// Every interactive component carries the five states 07 §9 asks for. They are a
+// single enum so a page passes `ComponentState.loading` instead of inventing its own
+// booleans; the components decide how each state looks, and every one of them reads
+// its colours from the Palette global (07 §7.4: a literal colour in a component is a
+// bug).
+
+export enum ComponentState {
+    normal,
+    pressed,
+    disabled,
+    loading,
+    error,
+}
+
+// A card in a shelf. The subtitle is the second line (the artist, the year, the mood);
+// artwork is optional and, when it is unset, the card paints its token placeholder.
+export struct ShelfItem {
+    title: string,
+    subtitle: string,
+    artwork: image,
+}
+
+// A row in a sheet: the queue, quick settings or a menu. `destructive` is drawn with
+// the accent (the theme's attention colour) and `enabled` follows the row's own state.
+export struct SheetItem {
+    label: string,
+    detail: string,
+    destructive: bool,
+    enabled: bool,
+}

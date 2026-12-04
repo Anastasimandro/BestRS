@@ -1,0 +1,124 @@
+// The track row (07 §9): 48 dp artwork, title, artist, duration and a menu. It is the
+// unit every list (Home, album, playlist, library, queue) repeats. The whole row is one
+// 64 dp button; the menu is its own 48 dp button on top, so TalkBack reaches both.
+//
+// Every string is an in-property filled by Rust through tr! — no English text lives in
+// this file. Colours come only from Palette (07 §7.4).
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { ComponentState } from "types.slint";
+import { IconButton, StateMark } from "common.slint";
+
+export component TrackRow inherits Rectangle {
+    in property <ComponentState> state: ComponentState.normal;
+    in property <image> artwork;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> duration;
+    in property <string> menu-label;
+    callback clicked();
+    callback menu-clicked();
+
+    height: 64px;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-description: root.artist;
+    accessible-enabled: root.state != ComponentState.disabled;
+
+    // The row's touch sits under the menu button, so a tap on the menu opens the menu
+    // instead of the row.
+    row-touch := TouchArea {
+        enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    // The pressed state is the row's own touch, or the gallery asking for it.
+    Rectangle {
+        anchors.fill: parent;
+        background: Palette.control-fill;
+        opacity: root.state == ComponentState.pressed || row-touch.pressed ? 1.0 : 0.0;
+        animate opacity { duration: 120ms; }
+    }
+
+    // A failed row keeps its content but marks the failure with the theme's attention
+    // colour, so a mixed list can be scanned without reading every subtitle.
+    if root.state == ComponentState.error: Rectangle {
+        x: 0;
+        width: 3px;
+        height: parent.height;
+        background: Palette.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 12px;
+
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: Palette.radius-m;
+            background: Palette.control-fill;
+
+            Image {
+                width: 48px;
+                height: 48px;
+                source: root.artwork;
+                image-fit: cover;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: Palette.text-primary;
+                font-size: Typography.body;
+                font-weight: Typography.body-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+
+            Text {
+                text: root.artist;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+
+        StateMark {
+            state: root.state;
+            cross-axis-self-alignment: center;
+        }
+
+        Text {
+            text: root.duration;
+            color: Palette.text-secondary;
+            font-size: Typography.footnote;
+            font-weight: Typography.footnote-weight;
+            vertical-alignment: center;
+            visible: root.state != ComponentState.loading;
+        }
+
+        IconButton {
+            kind: 3;
+            label: root.menu-label;
+            enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+            highlighted: root.state == ComponentState.pressed;
+            clicked => {
+                root.menu-clicked();
+            }
+        }
+    }
+
+    }

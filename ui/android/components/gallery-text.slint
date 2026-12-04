@@ -1,0 +1,44 @@
+// The component gallery's strings (task 10). Rust fills every one through tr! before the
+// window runs; the .slint side never owns English text. The gallery itself is debug
+// only: release builds never push its page, so these strings cost nothing at runtime.
+
+export global GalleryText {
+    in property <[string]> state-labels: ["", "", "", "", ""];
+    in property <[string]> tab-labels: ["", "", "", ""];
+
+    in property <image> demo-artwork;
+    in property <string> title;
+
+    in property <string> track-row-title;
+    in property <string> shelf-title;
+    in property <string> collapsing-header-title;
+    in property <string> chip-title;
+    in property <string> sheet-title;
+    in property <string> slider-title;
+    in property <string> skeleton-title;
+    in property <string> snackbar-title;
+    in property <string> tab-bar-title;
+    in property <string> mini-player-title;
+
+    in property <string> demo-title;
+    in property <string> demo-artist;
+    in property <string> demo-duration;
+    in property <string> demo-section;
+    in property <string> demo-subtitle;
+    in property <string> demo-chip;
+    in property <string> demo-sheet-title;
+    in property <string> demo-row-title;
+    in property <string> demo-row-detail;
+    in property <string> demo-error;
+    in property <string> demo-message;
+    in property <string> demo-action;
+
+    in property <string> menu-label;
+    in property <string> see-all-label;
+    in property <string> play-label;
+    in property <string> pause-label;
+    in property <string> shuffle-label;
+    in property <string> close-label;
+    in property <string> next-label;
+    in property <string> loading-label;
+}

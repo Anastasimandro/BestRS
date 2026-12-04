@@ -17,3 +17,6 @@ pub mod platform;
 pub use crate::android_theme as theme;
 /// The shell's navigation state (task 09), declared the same way for the same reason.
 pub use crate::android_controller as controller;
+/// The component library's strings (task 10): every visible label the gallery and the
+/// shell's mini player show, through tr!.
+pub use crate::android_components as components;

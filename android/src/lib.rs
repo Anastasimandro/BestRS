@@ -105,6 +105,7 @@ fn android_main(app: slint::android::AndroidApp) {
         // and set with the state below.
         let labels = ytm_rs::android::controller::tab_labels();
         let (open, close, _depth, mini) = ytm_rs::android::controller::page_labels(0);
+        let shell_labels = ytm_rs::android::components::shell_labels();
         let shell = window.global::<Nav>();
         shell.set_home_label(labels[0].into());
         shell.set_explore_label(labels[1].into());
@@ -113,7 +114,15 @@ fn android_main(app: slint::android::AndroidApp) {
         shell.set_open_page_label(open.into());
         shell.set_close_page_label(close.into());
         shell.set_mini_player_label(mini.into());
+        // Task 10: the mini player's controls and the debug gallery's entry.
+        shell.set_play_label(shell_labels.play.into());
+        shell.set_pause_label(shell_labels.pause.into());
+        shell.set_next_label(shell_labels.next.into());
+        shell.set_components_label(shell_labels.open_components.into());
     }
+    // Task 10's gallery strings. They are read once, before the window runs; the
+    // page itself is only pushed by the debug probe below (release never reaches it).
+    apply_gallery(&window);
     {
         let nav = nav.clone();
         let weak = window.as_weak();
@@ -144,6 +153,19 @@ fn android_main(app: slint::android::AndroidApp) {
                 if let Some(window) = weak.upgrade() {
                     publish_nav(&nav, &window.global::<Nav>());
                 }
+            }
+        });
+    }
+    // Task 10's debug gallery is a page of its own, so Back closes it through the
+    // normal `pop` above. The button that opens it only exists in debug builds.
+    #[cfg(debug_assertions)]
+    {
+        let nav = nav.clone();
+        let weak = window.as_weak();
+        window.on_open_gallery(move || {
+            nav.push_gallery();
+            if let Some(window) = weak.upgrade() {
+                publish_nav(&nav, &window.global::<Nav>());
             }
         });
     }
@@ -193,6 +215,7 @@ fn publish_nav(nav: &ytm_rs::android::controller::Navigator, shell: &Nav<'_>) {
     let depth = nav.depth() as u64;
     shell.set_depth_label(ytm_rs::android::controller::page_labels(depth).2.into());
     shell.set_top_title(nav.top_title().unwrap_or_default().into());
+    shell.set_top_kind(nav.top_kind());
 }
 
 /// Writes one preset's tokens for one mode into the `Palette` global (07 §7.3): the
@@ -222,4 +245,50 @@ fn apply_theme(window: &MainWindow, preset: &ytm_rs::android::theme::Preset, dar
     window.set_theme_next_label(next.into());
     window.set_theme_name_label(name.into());
     window.set_mode_name_label(mode.into());
+}
+
+/// Fills task 10's `GalleryText` global once, before the window runs. The gallery is a
+/// debug page; the strings still come from tr! so a translator sees them, and the
+/// state captions follow `ComponentState`'s order.
+fn apply_gallery(window: &MainWindow) {
+    let labels = ytm_rs::android::components::gallery_labels();
+    let gallery = window.global::<GalleryText>();
+    gallery.set_title(labels.title.into());
+    gallery.set_track_row_title(labels.track_row.into());
+    gallery.set_shelf_title(labels.shelf.into());
+    gallery.set_collapsing_header_title(labels.collapsing_header.into());
+    gallery.set_chip_title(labels.chip.into());
+    gallery.set_sheet_title(labels.sheet.into());
+    gallery.set_slider_title(labels.slider.into());
+    gallery.set_skeleton_title(labels.skeleton.into());
+    gallery.set_snackbar_title(labels.snackbar.into());
+    gallery.set_tab_bar_title(labels.tab_bar.into());
+    gallery.set_mini_player_title(labels.mini_player.into());
+    gallery.set_demo_title(labels.demo_title.into());
+    gallery.set_demo_artist(labels.demo_artist.into());
+    gallery.set_demo_duration(labels.demo_duration.into());
+    gallery.set_demo_section(labels.demo_section.into());
+    gallery.set_demo_subtitle(labels.demo_subtitle.into());
+    gallery.set_demo_chip(labels.demo_chip.into());
+    gallery.set_demo_sheet_title(labels.demo_sheet_title.into());
+    gallery.set_demo_row_title(labels.demo_row_title.into());
+    gallery.set_demo_row_detail(labels.demo_row_detail.into());
+    gallery.set_demo_error(labels.demo_error.into());
+    gallery.set_demo_message(labels.demo_message.into());
+    gallery.set_demo_action(labels.demo_action.into());
+    gallery.set_menu_label(labels.menu.into());
+    gallery.set_see_all_label(labels.see_all.into());
+    gallery.set_play_label(labels.play.into());
+    gallery.set_pause_label(labels.pause.into());
+    gallery.set_shuffle_label(labels.shuffle.into());
+    gallery.set_close_label(labels.close.into());
+    gallery.set_next_label(labels.next.into());
+    gallery.set_loading_label(labels.loading.into());
+
+    let states: Vec<slint::SharedString> =
+        ytm_rs::android::components::gallery_state_labels().iter().map(|s| slint::SharedString::from(*s)).collect();
+    gallery.set_state_labels(slint::ModelRc::new(slint::VecModel::from(states)));
+    let tabs: Vec<slint::SharedString> =
+        ytm_rs::android::controller::tab_labels().iter().map(|s| slint::SharedString::from(*s)).collect();
+    gallery.set_tab_labels(slint::ModelRc::new(slint::VecModel::from(tabs)));
 }

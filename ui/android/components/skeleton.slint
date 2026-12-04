@@ -1,0 +1,66 @@
+// The loading skeleton (07 §9): the shape of a track row rather than a spinner, so the
+// list does not jump when the content arrives. It is the one component whose loading
+// state is its normal job; the other four states exist so a page can reuse it in a
+// failed or disabled region without a second component.
+
+import { Palette } from "../palette.slint";
+import { ComponentState } from "types.slint";
+
+export component Skeleton inherits Rectangle {
+    in property <ComponentState> state: ComponentState.loading;
+    in property <string> label;
+
+    height: 64px;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+
+    property <bool> pulse: false;
+    Timer {
+        interval: 900ms;
+        running: root.state == ComponentState.loading;
+        triggered => {
+            root.pulse = !root.pulse;
+        }
+    }
+
+    property <float> dim: root.state == ComponentState.disabled
+        ? 0.2
+        : (root.state == ComponentState.loading ? (root.pulse ? 0.45 : 1.0) : (root.state == ComponentState.pressed ? 1.0 : 0.8));
+
+    if root.state == ComponentState.error: Rectangle {
+        x: 0;
+        width: 3px;
+        height: parent.height;
+        background: Palette.accent;
+    }
+
+    Rectangle {
+        x: 0;
+        y: 8px;
+        width: 48px;
+        height: 48px;
+        border-radius: Palette.radius-m;
+        background: Palette.control-fill;
+        opacity: root.dim;
+    }
+
+    Rectangle {
+        x: 60px;
+        y: 14px;
+        width: 45%;
+        height: 14px;
+        border-radius: 4px;
+        background: Palette.control-fill;
+        opacity: root.dim;
+    }
+
+    Rectangle {
+        x: 60px;
+        y: 36px;
+        width: 65%;
+        height: 10px;
+        border-radius: 4px;
+        background: Palette.control-fill;
+        opacity: root.dim;
+    }
+}

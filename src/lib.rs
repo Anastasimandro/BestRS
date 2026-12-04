@@ -30,6 +30,11 @@ pub mod android_theme;
 #[cfg(any(target_os = "android", test))]
 #[path = "android/controller.rs"]
 pub mod android_controller;
+/// The component library's strings (task 10). Like the controller, it is pure Rust
+/// (tr! only) so it compiles for the host and its tests run in the normal suite.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/components.rs"]
+pub mod android_components;
 mod hls;
 mod proxy;
 #[cfg(not(target_os = "android"))]

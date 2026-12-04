@@ -1,0 +1,193 @@
+// A horizontal shelf (07 §9): a title, a "See all" button and a row of artwork cards.
+// The cards live in a Flickable, which is Slint's own horizontal scroller and keeps the
+// shelf light; the real lists (task 11) virtualise with ListView.
+//
+// The loading state shows the cards' shape rather than a spinner (07 §9's skeleton),
+// and the error state names what failed through a translated in-property.
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { ComponentState, ShelfItem } from "types.slint";
+import { TextButton } from "common.slint";
+
+component ShelfCard inherits Rectangle {
+    in property <ShelfItem> item;
+    in property <bool> marked: false;
+    callback clicked();
+
+    width: 142px;
+    height: 170px;
+    accessible-role: button;
+    accessible-label: root.item.title;
+    accessible-description: root.item.subtitle;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 132px;
+        height: 132px;
+        border-radius: Palette.radius-m;
+        background: Palette.control-fill;
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.artwork;
+            image-fit: cover;
+            accessible-role: none;
+        }
+
+        Rectangle {
+            anchors.fill: parent;
+            border-radius: Palette.radius-m;
+            background: Palette.control-fill;
+            opacity: touch.pressed || root.marked ? 0.6 : 0.0;
+            animate opacity { duration: 120ms; }
+        }
+    }
+
+    Text {
+        x: 0;
+        y: 140px;
+        width: 132px;
+        text: root.item.title;
+        color: Palette.text-primary;
+        font-size: Typography.subhead;
+        font-weight: 600;
+        overflow: elide;
+        wrap: no-wrap;
+    }
+
+    Text {
+        x: 0;
+        y: 158px;
+        width: 132px;
+        text: root.item.subtitle;
+        color: Palette.text-secondary;
+        font-size: Typography.caption;
+        font-weight: Typography.caption-weight;
+        overflow: elide;
+        wrap: no-wrap;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component ShelfCardSkeleton inherits Rectangle {
+    in property <float> dim: 1.0;
+    width: 142px;
+    height: 170px;
+    Rectangle {
+        x: 0; y: 0;
+        width: 132px; height: 132px;
+        border-radius: Palette.radius-m;
+        background: Palette.control-fill;
+        opacity: root.dim;
+    }
+    Rectangle {
+        x: 0; y: 142px;
+        width: 104px; height: 12px;
+        border-radius: 4px;
+        background: Palette.control-fill;
+        opacity: root.dim;
+    }
+    Rectangle {
+        x: 0; y: 160px;
+        width: 72px; height: 10px;
+        border-radius: 4px;
+        background: Palette.control-fill;
+        opacity: root.dim;
+    }
+}
+
+export component Shelf inherits Rectangle {
+    in property <ComponentState> state: ComponentState.normal;
+    in property <string> title;
+    in property <string> see-all-label;
+    in property <string> error-label;
+    in property <[ShelfItem]> items;
+    callback see-all();
+    callback item-clicked(int);
+
+    height: 226px;
+    opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    property <bool> pulse: false;
+    Timer {
+        interval: 900ms;
+        running: root.state == ComponentState.loading;
+        triggered => {
+            root.pulse = !root.pulse;
+        }
+    }
+
+    VerticalLayout {
+        spacing: 8px;
+
+        HorizontalLayout {
+            height: 48px;
+
+            Text {
+                text: root.title;
+                color: Palette.text-primary;
+                font-size: Typography.section-header;
+                font-weight: Typography.section-header-weight;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+
+            TextButton {
+                label: root.see-all-label;
+                enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+                highlighted: root.state == ComponentState.pressed;
+                clicked => {
+                    root.see-all();
+                }
+            }
+        }
+
+        if root.state == ComponentState.loading: HorizontalLayout {
+            spacing: 10px;
+            for i in 3: ShelfCardSkeleton {
+                dim: root.pulse ? 0.45 : 1.0;
+            }
+        }
+
+        if root.state == ComponentState.error: Text {
+            text: root.error-label;
+            color: Palette.text-secondary;
+            font-size: Typography.subhead;
+            font-weight: Typography.subhead-weight;
+            wrap: word-wrap;
+        }
+
+        if root.state != ComponentState.loading && root.state != ComponentState.error: Flickable {
+            width: parent.width;
+            height: 170px;
+            interactive: true;
+            content-width: cards.width;
+            content-height: self.height;
+
+            cards := HorizontalLayout {
+                width: cards.preferred-width;
+                height: 170px;
+                spacing: 10px;
+                for item[i] in root.items: ShelfCard {
+                    item: item;
+                    marked: root.state == ComponentState.pressed && i == 0;
+                    clicked => {
+                        root.item-clicked(i);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,56 +1,13 @@
 import { Palette } from "palette.slint";
-import { Typography } from "theme/typography.slint";
-import { Nav, TabBar, TabRootPlaceholder, PushedPagePlaceholder } from "nav.slint";
+import { Nav, TabRootPlaceholder, PushedPagePlaceholder } from "nav.slint";
+import { TabBar } from "components/tab-bar.slint";
+import { MiniPlayer } from "components/mini-player.slint";
+import { ComponentGallery } from "components/gallery.slint";
+import { ComponentState } from "components/types.slint";
 
-// The slot's placeholder: artwork square, one line of text and the play control, over
-// the elevated surface of the liquid-glass identity. Task 20 replaces it with the real
-// MiniPlayer; the geometry — a pill above the tab bar — is what has to be seen on the
-// phone now.
-component MiniPlayerSlot inherits Rectangle {
-    height: 68px;
-    // Side insets: in landscape the cutout must not sit over the pill.
-    in property <length> safe-left: 0px;
-    in property <length> safe-right: 0px;
-    accessible-role: none;
-
-    Rectangle {
-        y: 4px;
-        height: parent.height - 12px;
-        x: root.safe-left + Palette.spacing-unit * 3;
-        width: parent.width - root.safe-left - root.safe-right - 2 * Palette.spacing-unit * 3;
-        background: Palette.surface-elevated;
-        border-radius: Palette.radius-xl;
-
-        HorizontalLayout {
-            padding-left: Palette.spacing-unit * 3;
-            padding-right: Palette.spacing-unit * 3;
-            padding-top: Palette.spacing-unit * 3;
-            padding-bottom: Palette.spacing-unit * 3;
-            spacing: Palette.spacing-unit * 3;
-
-            Rectangle {
-                width: 44px;
-                background: Palette.control-fill;
-                border-radius: Palette.radius-m;
-            }
-
-            Text {
-                text: Nav.mini-player-label;
-                color: Palette.text-secondary;
-                font-size: Typography.footnote;
-                font-weight: Typography.footnote-weight;
-                vertical-alignment: center;
-            }
-
-            Rectangle {
-                width: 44px;
-                background: Palette.accent;
-                border-radius: self.width / 2;
-                accessible-role: none;
-            }
-        }
-    }
-}
+// The mini player is components/mini-player.slint from task 10 on: the same pill the
+// gallery exercises, so the shell's debug slot is the real surface playback will drive
+// (tasks 18-20) instead of a second placeholder.
 
 // The app's structure (task 09): a tab's content, the mini player's slot above the tab
 // bar, and the Back gesture over the whole thing. The root is a FocusScope so the
@@ -78,6 +35,7 @@ export component Shell inherits FocusScope {
     callback share-log();
     callback theme-next();
     callback mode-toggle();
+    callback open-gallery();
 
     // The system Back, delivered as Key.Back on every API level (34+ through the
     // OnBackInvokedCallback, earlier through the key stream — both mapped by the
@@ -186,8 +144,16 @@ export component Shell inherits FocusScope {
                     mode-toggle => {
                         root.mode-toggle();
                     }
+                    open-gallery => {
+                        root.open-gallery();
+                    }
                 }
-                if Nav.stack-depth > 0: PushedPagePlaceholder {
+                // Task 10's debug gallery is a page of its own, so Back closes it with
+                // the same path as any other page (09's stack). Release never pushes it.
+                if Nav.stack-depth > 0 && Nav.top-kind == 1: ComponentGallery {
+                    safe-top: root.safe-top;
+                }
+                if Nav.stack-depth > 0 && Nav.top-kind != 1: PushedPagePlaceholder {
                     title: Nav.top-title;
                     depth-label: Nav.depth-label;
                     open-label: Nav.open-page-label;
@@ -198,17 +164,37 @@ export component Shell inherits FocusScope {
         }
 
         // The mini player's slot (07 §9: the TabBar's four tabs, the mini player above
-        // them): the floating pill of the Refine identity. Playback arrives with tasks
-        // 18-20, and until then the slot only exists in debug, as a placeholder.
-        if root.debug-controls: MiniPlayerSlot {
-            safe-left: root.safe-left;
-            safe-right: root.safe-right;
+        // them): the floating pill of the Refine identity, now from the component
+        // library. Playback arrives with tasks 18-20; until then it only exists in
+        // debug, with the placeholder title and no callbacks wired.
+        if root.debug-controls: Rectangle {
+            height: 68px;
+            accessible-role: none;
+
+            MiniPlayer {
+                y: 4px;
+                x: root.safe-left + Palette.spacing-unit * 3;
+                width: parent.width - root.safe-left - root.safe-right - 2 * Palette.spacing-unit * 3;
+                height: parent.height - 12px;
+                state: ComponentState.normal;
+                title: Nav.mini-player-label;
+                artist: "";
+                playing: false;
+                play-label: Nav.play-label;
+                pause-label: Nav.pause-label;
+                next-label: Nav.next-label;
+            }
         }
 
         TabBar {
+            labels: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label];
+            selected: Nav.current-tab;
             safe-bottom: root.safe-bottom;
             safe-left: root.safe-left;
             safe-right: root.safe-right;
+            tab-clicked(idx) => {
+                Nav.tab-clicked(idx);
+            }
         }
     }
 }

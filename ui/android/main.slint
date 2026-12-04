@@ -2,12 +2,14 @@ import { Palette } from "palette.slint";
 import { Typography } from "theme/typography.slint";
 import { Shell } from "shell.slint";
 import { Nav } from "nav.slint";
+import { GalleryText } from "components/gallery-text.slint";
 
 // Re-exported so the generated Rust API carries the globals: android_main reaches
-// `window.global::<Palette>()` to write the tokens (07 §7.3) and `window.global::<Nav>()`
-// to wire the navigation (09). An import alone keeps them inside the .slint world —
-// task 08's build caught it.
-export { Palette, Typography, Nav }
+// `window.global::<Palette>()` to write the tokens (07 §7.3), `window.global::<Nav>()`
+// to wire the navigation (09) and `window.global::<GalleryText>()` to fill task 10's
+// gallery labels. An import alone keeps them inside the .slint world — task 08's build
+// caught it.
+export { Palette, Typography, Nav, GalleryText }
 
 // The window around the shell (task 09). Its only jobs are the ones only the Window
 // element can do: the safe-area insets the backend reports (the shell's padding), the
@@ -30,6 +32,7 @@ export component MainWindow inherits Window {
     callback share-log();
     callback theme-next();
     callback mode-toggle();
+    callback open-gallery();
 
     // One background over the whole window, under the system bars too (edge-to-edge).
     background: Palette.background;
@@ -56,6 +59,9 @@ export component MainWindow inherits Window {
         }
         mode-toggle => {
             root.mode-toggle();
+        }
+        open-gallery => {
+            root.open-gallery();
         }
     }
 }

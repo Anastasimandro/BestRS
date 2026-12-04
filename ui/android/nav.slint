@@ -1,5 +1,6 @@
 import { Palette } from "palette.slint";
 import { Typography } from "theme/typography.slint";
+import { TabBar } from "components/tab-bar.slint";
 
 // The shell's navigation state (task 09). Rust owns the truth (02 §2): it writes the
 // in-properties after each mutation and handles the callbacks; nothing in Slint writes
@@ -13,6 +14,9 @@ export global Nav {
     in property <int> stack-depth: 0;
     // The topmost page's title.
     in property <string> top-title;
+    // Which kind of page is on top: 0 is the placeholder detail, 1 is task 10's
+    // debug-only component gallery (src/android/controller.rs's top_kind).
+    in property <int> top-kind: 0;
     // The tab labels and the placeholder pages' strings, from tr! in Rust.
     in property <string> home-label;
     in property <string> explore-label;
@@ -23,142 +27,20 @@ export global Nav {
     // "Stack level { $depth }", filled per page by Rust.
     in property <string> depth-label;
     in property <string> mini-player-label;
+    // The mini player's and the debug gallery's labels (task 10). Release builds never
+    // show the gallery button, but the strings are harmless and shared.
+    in property <string> play-label;
+    in property <string> pause-label;
+    in property <string> next-label;
+    in property <string> components-label;
 
     callback tab-clicked(int);
     callback push-page();
     callback pop();
 }
 
-// A placeholder until the real icons land with the component library (task 10): four
-// glyphs drawn from the tokens, each 24×24, decorative (the button around it carries
-// the label to the reader).
-component TabIcon inherits Rectangle {
-    in property <int> index;
-    in property <color> tint;
-    width: 24px;
-    height: 24px;
-    accessible-role: none;
-
-    // Home: a rounded square.
-    if root.index == 0: Rectangle {
-        x: 2px; y: 5px;
-        width: 20px; height: 15px;
-        border-width: 2px;
-        border-color: root.tint;
-        border-radius: Palette.radius-s;
-    }
-    // Explore: a circle.
-    if root.index == 1: Rectangle {
-        x: 2px; y: 2px;
-        width: 20px; height: 20px;
-        border-width: 2px;
-        border-color: root.tint;
-        border-radius: self.width / 2;
-    }
-    // Search: a ring and its handle.
-    if root.index == 2: Rectangle {
-        x: 3px; y: 3px;
-        width: 16px; height: 16px;
-        border-width: 2px;
-        border-color: root.tint;
-        border-radius: self.width / 2;
-    }
-    if root.index == 2: Rectangle {
-        x: 16px; y: 16px;
-        width: 5px; height: 9px;
-        border-radius: self.width / 2;
-        background: root.tint;
-        transform-rotation: 45deg;
-    }
-    // Library: three bars, the last one shorter.
-    if root.index == 3: Rectangle {
-        x: 3px; y: 5px;
-        width: 18px; height: 2px;
-        background: root.tint;
-    }
-    if root.index == 3: Rectangle {
-        x: 3px; y: 11px;
-        width: 18px; height: 2px;
-        background: root.tint;
-    }
-    if root.index == 3: Rectangle {
-        x: 3px; y: 17px;
-        width: 12px; height: 2px;
-        background: root.tint;
-    }
-}
-
-// One of the four tabs (07 §9's TabBar). The whole 56 dp-tall cell is the target,
-// above the 48 dp floor (07 §10). Positioned by hand: an icon and a caption centered
-// in the cell is all the layout it needs.
-component TabButton inherits Rectangle {
-    in property <string> label;
-    in property <int> index;
-    in property <bool> selected;
-    callback opened(int);
-    accessible-role: tab;
-    accessible-label: root.label;
-
-    TabIcon {
-        x: (parent.width - self.width) / 2;
-        y: 10px;
-        index: root.index;
-        tint: root.selected ? Palette.accent : Palette.text-secondary;
-    }
-
-    Text {
-        x: 0;
-        width: 100%;
-        y: 38px;
-        height: 16px;
-        text: root.label;
-        color: root.selected ? Palette.accent : Palette.text-secondary;
-        font-size: Typography.caption;
-        font-weight: Typography.caption-weight;
-        horizontal-alignment: center;
-        accessible-role: none;
-    }
-
-    TouchArea {
-        clicked => {
-            root.opened(root.index);
-        }
-    }
-}
-
-// The tab bar: the four tabs over the app's background with a hairline on top (07 §1:
-// almost invisible chrome). The window's bottom and side insets are the caller's: the
-// bar's surface must reach the screen's bottom edge, its buttons must not.
-export component TabBar inherits Rectangle {
-    in property <length> safe-bottom: 0px;
-    in property <length> safe-left: 0px;
-    in property <length> safe-right: 0px;
-    height: 56px + root.safe-bottom;
-    background: Palette.background;
-    accessible-role: tab-list;
-
-    Rectangle {
-        y: 0;
-        width: 100%;
-        height: 1px;
-        background: Palette.separator;
-    }
-
-    for i in 4: TabButton {
-        // The side insets keep the cells out of a landscape cutout while the bar's
-        // surface still reaches the screen's edges.
-        x: root.safe-left + (parent.width - root.safe-left - root.safe-right) * i / 4;
-        width: (parent.width - root.safe-left - root.safe-right) / 4;
-        y: 0;
-        height: 56px;
-        label: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][i];
-        index: i;
-        selected: Nav.current-tab == i;
-        opened(idx) => {
-            Nav.tab-clicked(idx);
-        }
-    }
-}
+// The tab bar lives in components/tab-bar.slint from task 10 on: one implementation for
+// the shell and the component gallery. `TabButton` and its icons moved with it.
 
 // A stand-in for the pressed-states-and-ripples button of task 10, so the placeholder
 // pages have something honest to tap: a pill drawn from the tokens, 48 dp tall.
@@ -212,6 +94,7 @@ export component TabRootPlaceholder inherits Rectangle {
     callback share-log();
     callback theme-next();
     callback mode-toggle();
+    callback open-gallery();
 
     VerticalLayout {
         padding-top: root.safe-top + Palette.spacing-unit * 6;
@@ -258,6 +141,16 @@ export component TabRootPlaceholder inherits Rectangle {
                 label: root.share-log-label;
                 clicked => {
                     root.share-log();
+                }
+            }
+
+            // Task 10's proof: the on-device gallery of every component in its five
+            // states. Debug builds only, like the probes above; release never reaches it.
+            PlaceholderButton {
+                width: 220px;
+                label: Nav.components-label;
+                clicked => {
+                    root.open-gallery();
                 }
             }
 

@@ -20,6 +20,9 @@ pub const TAB_COUNT: usize = 4;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Detail,
+    /// Task 10's component gallery. It is only pushed by the debug build's probe, but
+    /// it is a page like any other so Back pops it through the same stack.
+    Gallery,
 }
 
 /// The tabs and their stacks. Kept alive for the window's lifetime by the callbacks that
@@ -54,7 +57,17 @@ impl Navigator {
     pub fn top_title(&self) -> Option<String> {
         self.stacks.borrow()[self.tab.get()].last().map(|page| match page {
             Page::Detail => crate::tr!("nav-page-title").to_owned(),
+            Page::Gallery => crate::tr!("components-title").to_owned(),
         })
+    }
+
+    /// Which kind of page is on top (0 the detail placeholder, 1 the gallery). The
+    /// shell picks its page body from this; an empty stack is 0 and is not drawn.
+    pub fn top_kind(&self) -> i32 {
+        match self.stacks.borrow()[self.tab.get()].last() {
+            None | Some(Page::Detail) => 0,
+            Some(Page::Gallery) => 1,
+        }
     }
 
     /// Switches tab. The stacks stay: coming back to a tab finds the pages pushed from
@@ -68,6 +81,12 @@ impl Navigator {
     /// Puts a detail page on top of the current tab's stack.
     pub fn push_detail(&self) {
         self.stacks.borrow_mut()[self.tab.get()].push(Page::Detail);
+    }
+
+    /// Puts task 10's component gallery on top of the current tab's stack. Debug builds
+    /// call this from the Home tab's probe; release never does.
+    pub fn push_gallery(&self) {
+        self.stacks.borrow_mut()[self.tab.get()].push(Page::Gallery);
     }
 
     /// Pops the current tab's top page. False when that stack is already at its root,
@@ -147,5 +166,17 @@ mod tests {
         assert_eq!(nav.top_title(), None);
         nav.push_detail();
         assert!(nav.top_title().is_some(), "a pushed page has a title");
+    }
+
+    #[test]
+    fn the_gallery_is_its_own_page_kind() {
+        let nav = Navigator::new();
+        assert_eq!(nav.top_kind(), 0, "an empty stack is not a gallery");
+        nav.push_detail();
+        assert_eq!(nav.top_kind(), 0);
+        nav.push_gallery();
+        assert_eq!(nav.top_kind(), 1, "the gallery is the top page");
+        assert!(nav.pop(), "Back closes the gallery");
+        assert_eq!(nav.top_kind(), 0, "the detail page is back on top");
     }
 }

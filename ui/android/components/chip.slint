@@ -1,0 +1,71 @@
+// A mood/filter chip (07 §9). The visual pill is 36 dp tall inside a 48 dp target, so
+// it looks light but is still comfortable to tap (07 §10). Selected is a state of its
+// own: a chip can be selected while it is disabled, loading or in error.
+//
+// The label arrives from Rust through tr!; colours only from Palette.
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { ComponentState } from "types.slint";
+import { StateMark } from "common.slint";
+
+export component Chip inherits Rectangle {
+    in property <ComponentState> state: ComponentState.normal;
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: content.preferred-width;
+    min-width: 48px;
+    height: 48px;
+    opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
+
+    pill := Rectangle {
+        x: 0;
+        y: 6px;
+        width: parent.width;
+        height: 36px;
+        border-radius: 18px;
+        background: root.selected
+            ? (touch.pressed ? Palette.accent-pressed : Palette.accent)
+            : (root.state == ComponentState.pressed || touch.pressed ? Palette.control-fill : Palette.surface);
+        border-width: root.state == ComponentState.error ? 2px : 0px;
+        border-color: Palette.accent;
+        animate background { duration: 120ms; }
+    }
+
+    content := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 6px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.selected ? Palette.background : Palette.text-primary;
+            font-size: Typography.subhead;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+
+        StateMark {
+            state: root.state;
+            cross-axis-self-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.state != ComponentState.disabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-enabled: root.state != ComponentState.disabled;
+}
