@@ -93,6 +93,7 @@ export component HomePage inherits Rectangle {
     property <bool> pull-ready: !Home.loading && scroll.content-y >= -1px;
     property <length> pull-offset: root.refreshing ? 56px : (root.pull > 0px ? min(root.pull, 96px) : 0px);
     property <bool> pulse: false;
+    property <int> downs: 0;
 
     background: Palette.background;
     accessible-role: none;
@@ -325,6 +326,9 @@ export component HomePage inherits Rectangle {
             root.pull = max(0px, self.mouse-y - self.pressed-y);
         }
         pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.downs += 1;
+            }
             if (event.kind == PointerEventKind.up) {
                 // The release position is fresher than the last `moved` callback, so
                 // decide on it (a pull can end on a move the page never saw as such).
@@ -340,6 +344,15 @@ export component HomePage inherits Rectangle {
     }
 
     // TEMP (task 12 verification): the pull state on screen. Remove before merging.
+    if root.debug-controls: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.safe-top + 72px;
+        background: transparent;
+        border-width: 2px;
+        border-color: Palette.accent;
+    }
     if root.debug-controls: Text {
         x: 140px;
         y: root.safe-top + 2px;
@@ -349,7 +362,11 @@ export component HomePage inherits Rectangle {
         text: "cy " + Math.round(scroll.content-y / 1px) + " rdy " + (root.pull-ready ? 1 : 0)
             + " p " + Math.round(root.pull / 1px)
             + " my " + Math.round(puller.mouse-y / 1px)
-            + " py " + Math.round(puller.pressed-y / 1px);
+            + " py " + Math.round(puller.pressed-y / 1px)
+            + " d " + root.downs
+            + " g " + Math.round(puller.width / 1px) + "x" + Math.round(puller.height / 1px)
+            + " @" + Math.round(puller.absolute-position.x / 1px) + "," + Math.round(puller.absolute-position.y / 1px)
+            + " en " + (puller.enabled ? 1 : 0);
         color: Palette.text-secondary;
         font-size: Typography.caption;
     }
