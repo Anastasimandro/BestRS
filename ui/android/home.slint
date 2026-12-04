@@ -90,6 +90,7 @@ export component HomePage inherits Rectangle {
     // open while it runs.
     property <length> pull: 0px;
     property <bool> refreshing: Home.loading && Home.shelves.length > 0;
+    property <bool> pull-ready: !Home.loading && scroll.content-y >= -1px;
     property <length> pull-offset: root.refreshing ? 56px : (root.pull > 0px ? min(root.pull, 96px) : 0px);
     property <bool> pulse: false;
 
@@ -319,7 +320,7 @@ export component HomePage inherits Rectangle {
     puller := TouchArea {
         width: parent.width;
         height: root.safe-top + 72px;
-        enabled: !Home.loading && scroll.content-y >= -1px;
+        enabled: !Home.loading;
         moved => {
             root.pull = max(0px, self.mouse-y - self.pressed-y);
         }
@@ -336,6 +337,21 @@ export component HomePage inherits Rectangle {
                 root.pull = 0px;
             }
         }
+    }
+
+    // TEMP (task 12 verification): the pull state on screen. Remove before merging.
+    if root.debug-controls: Text {
+        x: 140px;
+        y: root.safe-top + 2px;
+        width: parent.width - 150px;
+        height: 16px;
+        horizontal-alignment: right;
+        text: "cy " + Math.round(scroll.content-y / 1px) + " rdy " + root.pull-ready
+            + " p " + Math.round(root.pull / 1px)
+            + " my " + Math.round(puller.mouse-y / 1px)
+            + " py " + Math.round(puller.pressed-y / 1px);
+        color: Palette.text-secondary;
+        font-size: Typography.caption;
     }
 }
 
