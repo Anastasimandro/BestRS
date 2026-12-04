@@ -37,7 +37,10 @@ export component TrackRow inherits Rectangle {
 
     // The pressed state is the row's own touch, or the gallery asking for it.
     Rectangle {
-        anchors.fill: parent;
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
         background: Palette.control-fill;
         opacity: root.state == ComponentState.pressed || row-touch.pressed ? 1.0 : 0.0;
         animate opacity { duration: 120ms; }

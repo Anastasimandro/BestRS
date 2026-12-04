@@ -24,7 +24,10 @@ component TabButton inherits Rectangle {
     accessible-enabled: root.enabled;
 
     Rectangle {
-        anchors.fill: parent;
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
         background: Palette.control-fill;
         opacity: touch.pressed || root.highlighted ? 1.0 : 0.0;
         animate opacity { duration: 120ms; }

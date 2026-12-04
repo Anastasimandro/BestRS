@@ -43,7 +43,7 @@ export component ComponentGallery inherits Rectangle {
     background: Palette.background;
     accessible-role: none;
 
-    function state-of(index: int) -> ComponentState {
+    pure function state-of(index: int) -> ComponentState {
         if (index == 0) { return ComponentState.normal; }
         if (index == 1) { return ComponentState.pressed; }
         if (index == 2) { return ComponentState.disabled; }

@@ -25,8 +25,8 @@ export component Slider inherits Rectangle {
     accessible-role: slider;
     accessible-label: root.label;
     accessible-enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
-    accessible-value-minimum: 0;
-    accessible-value-maximum: 1;
+    accessible-value-minimum: 0.0;
+    accessible-value-maximum: 1.0;
     accessible-value-step: 0.01;
 
     property <length> track-left: 12px;

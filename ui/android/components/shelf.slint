@@ -38,7 +38,10 @@ component ShelfCard inherits Rectangle {
         }
 
         Rectangle {
-            anchors.fill: parent;
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
             border-radius: Palette.radius-m;
             background: Palette.control-fill;
             opacity: touch.pressed || root.marked ? 0.6 : 0.0;
