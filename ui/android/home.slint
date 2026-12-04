@@ -346,7 +346,7 @@ export component HomePage inherits Rectangle {
         width: parent.width - 150px;
         height: 16px;
         horizontal-alignment: right;
-        text: "cy " + Math.round(scroll.content-y / 1px) + " rdy " + root.pull-ready
+        text: "cy " + Math.round(scroll.content-y / 1px) + " rdy " + (root.pull-ready ? 1 : 0)
             + " p " + Math.round(root.pull / 1px)
             + " my " + Math.round(puller.mouse-y / 1px)
             + " py " + Math.round(puller.pressed-y / 1px);
