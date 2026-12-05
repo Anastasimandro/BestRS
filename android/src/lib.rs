@@ -152,13 +152,38 @@ fn android_main(app: slint::android::AndroidApp) {
         home.set_empty_label(labels.empty.into());
         home.set_stress_label(labels.stress.into());
     }
+    // Task 13's Explore strings. The mood and group names arrive from the catalogue
+    // through `browse_label`; these are the app's own words for the sections and states.
+    {
+        let labels = ytm_rs::android::controller::explore_labels();
+        let explore = window.global::<Explore>();
+        explore.set_title_label(labels.title.into());
+        explore.set_retry_label(labels.retry.into());
+        explore.set_empty_label(labels.empty.into());
+        explore.set_new_releases_title(labels.new_releases.into());
+        explore.set_top_title(labels.top.into());
+        explore.set_charts_title(labels.charts.into());
+        explore.set_menu_label(labels.menu.into());
+    }
     {
         let nav = nav.clone();
         let weak = window.as_weak();
+        let controller = controller.clone();
+        let images = images.clone();
         window.global::<Nav>().on_tab_clicked(move |tab| {
             nav.select_tab(tab as usize);
+            // Task 13: Explore asks the backend the first time its tab is shown; a later
+            // visit keeps what was loaded.
+            if tab == 1
+                && let Some(controller) = controller.as_ref()
+            {
+                controller.ensure_explore();
+            }
             if let Some(window) = weak.upgrade() {
                 publish_nav(&nav, &window.global::<Nav>());
+                if let (Some(controller), Some(images)) = (controller.as_ref(), images.as_ref()) {
+                    publish_explore(&window, controller, images);
+                }
             }
         });
     }
@@ -245,6 +270,59 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
+        // Task 13: Explore's callbacks. The tab's retry refetches the catalogues; a mood
+        // button pushes the mood page (task 09's stack) and asks for that category, and
+        // the mood page's retry asks for the same one again. Back pops it through the
+        // shell's single path — no separate handling is needed here.
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Explore>().on_retry(move || {
+                controller.refresh_explore();
+                if let Some(window) = weak.upgrade() {
+                    publish_explore(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            let nav = nav.clone();
+            window.global::<Explore>().on_open_mood(move |group, mood| {
+                let Some((title, params)) =
+                    controller.mood_button(group.max(0) as usize, mood.max(0) as usize)
+                else {
+                    return;
+                };
+                nav.push_mood(params.clone());
+                controller.request_mood(&params, &title);
+                if let Some(window) = weak.upgrade() {
+                    publish_nav(&nav, &window.global::<Nav>());
+                    publish_explore(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Explore>().on_mood_retry(move || {
+                controller.refresh_mood();
+                if let Some(window) = weak.upgrade() {
+                    publish_explore(&window, &controller, &images);
+                }
+            });
+        }
+        // The catalogue taps open album/playlist/artist pages (task 15) and play (tasks
+        // 18-22); until then they are logged, so the bridge is visible on the device.
+        window.global::<Explore>().on_card_clicked(|shelf, item| {
+            log::info!("android controller: explore card shelf {shelf} item {item} tapped");
+        });
+        window.global::<Explore>().on_song_clicked(|row| {
+            log::info!("android controller: explore song {row} tapped");
+        });
+        window.global::<Explore>().on_mood_card_clicked(|shelf, item| {
+            log::info!("android controller: mood shelf {shelf} item {item} tapped");
+        });
+        window.global::<Explore>().on_mood_song_clicked(|shelf, row| {
+            log::info!("android controller: mood shelf {shelf} song {row} tapped");
+        });
         // The album/playlist/artist pages (task 15) and playback (tasks 18-22) consume
         // these taps; until then they are logged, so the bridge is visible on the device.
         window.global::<Home>().on_shelf_item_clicked(|shelf, item| {
@@ -326,6 +404,7 @@ fn android_main(app: slint::android::AndroidApp) {
                 artwork_pending = false;
                 if let Some(window) = weak.upgrade() {
                     publish_home(&window, &controller, &images);
+                    publish_explore(&window, &controller, &images);
                 }
             }
         });
@@ -436,12 +515,30 @@ fn publish_home(
     controller: &ytm_rs::android::controller::Controller,
     images: &ytm_rs::android::images::ImagePipeline,
 ) {
+    let view = controller.home();
+    let shelves = build_shelves(&view.shelves, images);
+
+    let home = window.global::<Home>();
+    home.set_loading(view.loading);
+    home.set_loading_more(view.loading_more);
+    home.set_has_more(view.has_more);
+    home.set_error(view.error.unwrap_or_default().into());
+    home.set_selected_chip(view.chips.iter().position(|chip| chip.selected).map_or(-1, |i| i as i32));
+    let chips: Vec<SharedString> = view.chips.iter().map(|chip| chip.title.as_str().into()).collect();
+    home.set_chips(ModelRc::new(VecModel::from(chips)));
+    home.set_shelves(ModelRc::new(VecModel::from(shelves)));
+}
+
+/// Turns the controller's shelf views into the Slint model Home and the mood page both
+/// bind, sharing one decoded `slint::Image` per URL through a local cache.
+fn build_shelves(
+    shelves: &[ytm_rs::android::controller::HomeShelfView],
+    images: &ytm_rs::android::images::ImagePipeline,
+) -> Vec<HomeShelf> {
     use ytm_rs::android::controller::HomeSection;
 
-    let view = controller.home();
     let mut cache = HashMap::new();
-    let shelves: Vec<HomeShelf> = view
-        .shelves
+    shelves
         .iter()
         .map(|shelf| match &shelf.section {
             HomeSection::Cards(cards) => {
@@ -478,17 +575,82 @@ fn publish_home(
                 }
             }
         })
+        .collect()
+}
+
+/// Writes the controller's Explore and mood views into the `Explore` global (task 13):
+/// the catalogues, the mood groups and the page the open mood holds. Like Home, each
+/// card and row carries the decoded artwork if the pipeline has it.
+fn publish_explore(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let view = controller.explore();
+    let mut cache = HashMap::new();
+    let new_releases: Vec<ShelfItem> = view
+        .new_albums
+        .iter()
+        .map(|card| ShelfItem {
+            title: card.title.as_str().into(),
+            subtitle: card.subtitle.as_str().into(),
+            artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), 144),
+        })
+        .collect();
+    let top: Vec<RowItem> = view
+        .top
+        .iter()
+        .map(|row| RowItem {
+            title: row.title.as_str().into(),
+            artist: row.artist.as_str().into(),
+            duration: row.duration.as_str().into(),
+            artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), 48),
+        })
+        .collect();
+    let charts: Vec<ShelfItem> = view
+        .charts
+        .iter()
+        .map(|card| ShelfItem {
+            title: card.title.as_str().into(),
+            subtitle: card.subtitle.as_str().into(),
+            artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), 144),
+        })
+        .collect();
+    let groups: Vec<MoodGroup> = view
+        .moods
+        .iter()
+        .map(|group| MoodGroup {
+            title: group.title.as_str().into(),
+            moods: ModelRc::new(VecModel::from(
+                group
+                    .moods
+                    .iter()
+                    .map(|mood| MoodItem { title: mood.title.as_str().into(), stripe: argb_color(mood.color) })
+                    .collect::<Vec<_>>(),
+            )),
+        })
         .collect();
 
-    let home = window.global::<Home>();
-    home.set_loading(view.loading);
-    home.set_loading_more(view.loading_more);
-    home.set_has_more(view.has_more);
-    home.set_error(view.error.unwrap_or_default().into());
-    home.set_selected_chip(view.chips.iter().position(|chip| chip.selected).map_or(-1, |i| i as i32));
-    let chips: Vec<SharedString> = view.chips.iter().map(|chip| chip.title.as_str().into()).collect();
-    home.set_chips(ModelRc::new(VecModel::from(chips)));
-    home.set_shelves(ModelRc::new(VecModel::from(shelves)));
+    let mood = controller.mood();
+    let mood_shelves = build_shelves(&mood.shelves, images);
+
+    let explore = window.global::<Explore>();
+    explore.set_loading(view.loading);
+    explore.set_error(view.error.unwrap_or_default().into());
+    explore.set_new_releases(ModelRc::new(VecModel::from(new_releases)));
+    explore.set_top_songs(ModelRc::new(VecModel::from(top)));
+    explore.set_charts(ModelRc::new(VecModel::from(charts)));
+    explore.set_mood_groups(ModelRc::new(VecModel::from(groups)));
+    explore.set_mood_title(mood.title.into());
+    explore.set_mood_loading(mood.loading);
+    explore.set_mood_error(mood.error.unwrap_or_default().into());
+    explore.set_mood_shelves(ModelRc::new(VecModel::from(mood_shelves)));
+}
+
+/// A YouTube stripe colour (ARGB) as a Slint colour. The desktop drops the alpha byte the
+/// same way (`Color32::from_rgb`), so a mood's stripe is always opaque.
+fn argb_color(argb: u32) -> slint::Color {
+    slint::Color::from_rgb_u8((argb >> 16) as u8, (argb >> 8) as u8, argb as u8)
 }
 
 /// Fills task 11's virtualised list (`Home.list-rows`) from the controller. Like Home, it

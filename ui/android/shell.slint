@@ -5,6 +5,7 @@ import { MiniPlayer } from "components/mini-player.slint";
 import { ComponentGallery } from "components/gallery.slint";
 import { ComponentState } from "components/types.slint";
 import { Home, HomePage, TrackListPage } from "home.slint";
+import { ExplorePage, MoodPage } from "explore.slint";
 
 // The mini player is components/mini-player.slint from task 10 on: the same pill the
 // gallery exercises, so the shell's debug slot is the real surface playback will drive
@@ -152,7 +153,13 @@ export component Shell inherits FocusScope {
                         root.open-gallery();
                     }
                 }
-                if Nav.stack-depth == 0 && Nav.current-tab != 0: TabRootPlaceholder {
+                // Task 13: the Explore tab is now a real page — the catalogues plus the
+                // mood groups that open their own pages.
+                if Nav.stack-depth == 0 && Nav.current-tab == 1: ExplorePage {
+                    vertical-stretch: 1;
+                    safe-top: root.safe-top;
+                }
+                if Nav.stack-depth == 0 && Nav.current-tab != 0 && Nav.current-tab != 1: TabRootPlaceholder {
                     title: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][Nav.current-tab];
                     open-label: Nav.open-page-label;
                     safe-top: root.safe-top;
@@ -170,7 +177,13 @@ export component Shell inherits FocusScope {
                     title: Home.list-title;
                     menu-label: Home.menu-label;
                 }
-                if Nav.stack-depth > 0 && Nav.top-kind != 1 && Nav.top-kind != 2: PushedPagePlaceholder {
+                // Task 13's mood page, a category opened from Explore. It draws its own
+                // title and shelves; Back pops it through the shell's one path.
+                if Nav.stack-depth > 0 && Nav.top-kind == 3: MoodPage {
+                    vertical-stretch: 1;
+                    safe-top: root.safe-top;
+                }
+                if Nav.stack-depth > 0 && Nav.top-kind != 1 && Nav.top-kind != 2 && Nav.top-kind != 3: PushedPagePlaceholder {
                     title: Nav.top-title;
                     depth-label: Nav.depth-label;
                     open-label: Nav.open-page-label;

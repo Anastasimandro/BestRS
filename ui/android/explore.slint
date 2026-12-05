@@ -1,0 +1,357 @@
+// Explore and Moods (task 13). The Explore tab's mood groups and catalogues, and the
+// page a mood opens. Rust owns the data (src/android/controller.rs) and writes it into
+// the `Explore` global; this file only lays it out and sends taps back as callbacks.
+//
+// Every visible string is an in-property filled through tr! by the cdylib, and every
+// colour is a Palette token — except a mood's own stripe, which is catalogue data (the
+// desktop draws the same colour) and so goes through a property, never a literal (07 §7.4).
+
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+import { ShelfItem, RowItem } from "components/types.slint";
+import { Shelf } from "components/shelf.slint";
+import { TrackRow } from "components/track-row.slint";
+import { TextButton } from "components/common.slint";
+// The mood page's shelves have the same shape as Home's (cards or song rows), so they
+// share the view struct instead of a second one that would drift.
+import { HomeShelf } from "home.slint";
+
+// One mood button: its name and the stripe of its own colour. YouTube sends the colour
+// (ARGB); the desktop draws the same stripe. It is content, not a theme token.
+export struct MoodItem {
+    title: string,
+    stripe: color,
+}
+
+export struct MoodGroup {
+    title: string,
+    moods: [MoodItem],
+}
+
+export global Explore {
+    in property <bool> loading: false;
+    in property <string> error;
+    in property <string> retry-label;
+    in property <string> empty-label;
+    in property <string> title-label;
+    in property <string> new-releases-title;
+    in property <string> top-title;
+    in property <string> charts-title;
+    in property <string> menu-label;
+    in property <[ShelfItem]> new-releases;
+    in property <[RowItem]> top-songs;
+    in property <[ShelfItem]> charts;
+    in property <[MoodGroup]> mood-groups;
+    // The mood page the tab opens: its title, loading/error, and the shelves it holds.
+    in property <string> mood-title;
+    in property <bool> mood-loading: false;
+    in property <string> mood-error;
+    in property <[HomeShelf]> mood-shelves;
+
+    callback retry();
+    callback mood-retry();
+    // A mood button: (group, mood), both indices into `mood-groups`. Task 13's navigation.
+    callback open-mood(int, int);
+    // A card of new releases (shelf 0) or charts (shelf 1); the second is the item. These
+    // open album/playlist pages, which are task 15's; the bridge logs them for now.
+    callback card-clicked(int, int);
+    // A top song (index into `top`).
+    callback song-clicked(int);
+    // A card (shelf, item) or a song (shelf, row) of the mood page.
+    callback mood-card-clicked(int, int);
+    callback mood-song-clicked(int, int);
+}
+
+// A mood button: the name, and the stripe of its own colour down the left edge, the way
+// the desktop's mood buttons draw it. 48 dp tall, as 07 §10 asks.
+component MoodButton inherits Rectangle {
+    in property <MoodItem> item;
+    callback clicked();
+
+    width: max(content.preferred-width, 120px);
+    height: 48px;
+    border-radius: Palette.radius-m;
+    background: touch.pressed ? Palette.control-fill : Palette.surface;
+    accessible-role: button;
+    accessible-label: root.item.title;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 6px;
+        height: parent.height;
+        border-radius: 3px;
+        background: root.item.stripe;
+    }
+
+    content := HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 18px;
+        alignment: center;
+
+        Text {
+            text: root.item.title;
+            color: Palette.text-primary;
+            font-size: Typography.subhead;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    animate background { duration: 120ms; }
+}
+
+// One group's row of mood buttons: a horizontal scroller, so a group with twenty genres
+// stays reachable with a thumb. `group` is the group's index, echoed back so the tap can
+// name the button the page asked about.
+component MoodRow inherits Rectangle {
+    in property <[MoodItem]> moods;
+    in property <int> group;
+    height: 48px;
+
+    Flickable {
+        width: parent.width;
+        height: parent.height;
+        interactive: true;
+        content-width: row.preferred-width;
+        content-height: self.height;
+        row := HorizontalLayout {
+            height: 48px;
+            spacing: Palette.spacing-unit * 2;
+            for mood[m] in root.moods: MoodButton {
+                item: mood;
+                clicked => {
+                    Explore.open-mood(root.group, m);
+                }
+            }
+        }
+    }
+}
+
+// A Home-shaped shelf is drawn inline by the mood page below, the same way Home draws its
+// own: cards in a `Shelf`, or a titled list of `TrackRow`s. Both read the same `HomeShelf`.
+
+export component ExplorePage inherits Rectangle {
+    in property <length> safe-top: 0px;
+    background: Palette.background;
+    accessible-role: none;
+
+    // Everything that makes the page not empty: nothing loaded still shows the skeleton
+    // or, once the request failed, the reason and the retry.
+    property <bool> empty: Explore.new-releases.length == 0 && Explore.top-songs.length == 0
+        && Explore.charts.length == 0 && Explore.mood-groups.length == 0;
+
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: body.preferred-height;
+
+        body := VerticalLayout {
+            padding-top: root.safe-top + Palette.spacing-unit * 4;
+            padding-left: Palette.spacing-unit * 4;
+            padding-right: Palette.spacing-unit * 4;
+            padding-bottom: Palette.spacing-unit * 10;
+            spacing: Palette.spacing-unit * 5;
+
+            Text {
+                text: Explore.title-label;
+                color: Palette.text-primary;
+                font-size: Typography.large-title;
+                font-weight: Typography.large-title-weight;
+            }
+
+            // Loading: the shape of the content, not a spinner (07 §9).
+            if Explore.loading && root.empty: VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                for i in 5: Rectangle {
+                    height: Math.mod(i, 2) == 0 ? 28px : 140px;
+                    border-radius: Palette.radius-m;
+                    background: Palette.control-fill;
+                }
+            }
+
+            // The first load failed: say why and offer a retry, never a blank screen.
+            if Explore.error != "" && root.empty: VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                Text {
+                    text: Explore.error;
+                    color: Palette.text-secondary;
+                    font-size: Typography.subhead;
+                    font-weight: Typography.subhead-weight;
+                    wrap: word-wrap;
+                }
+                TextButton {
+                    label: Explore.retry-label;
+                    accent: true;
+                    clicked => {
+                        Explore.retry();
+                    }
+                }
+            }
+
+            if !Explore.loading && Explore.error == "" && root.empty: Text {
+                text: Explore.empty-label;
+                color: Palette.text-secondary;
+                font-size: Typography.subhead;
+                font-weight: Typography.subhead-weight;
+                wrap: word-wrap;
+            }
+
+            if Explore.new-releases.length > 0: Shelf {
+                title: Explore.new-releases-title;
+                show-see-all: false;
+                error-label: Explore.empty-label;
+                items: Explore.new-releases;
+                item-clicked(idx) => {
+                    Explore.card-clicked(0, idx);
+                }
+            }
+
+            if Explore.top-songs.length > 0: VerticalLayout {
+                spacing: 0px;
+                Text {
+                    text: Explore.top-title;
+                    color: Palette.text-primary;
+                    font-size: Typography.section-header;
+                    font-weight: Typography.section-header-weight;
+                }
+                for row[j] in Explore.top-songs: TrackRow {
+                    title: row.title;
+                    artist: row.artist;
+                    duration: row.duration;
+                    artwork: row.artwork;
+                    menu-label: Explore.menu-label;
+                    clicked => {
+                        Explore.song-clicked(j);
+                    }
+                }
+            }
+
+            if Explore.charts.length > 0: Shelf {
+                title: Explore.charts-title;
+                show-see-all: false;
+                error-label: Explore.empty-label;
+                items: Explore.charts;
+                item-clicked(idx) => {
+                    Explore.card-clicked(1, idx);
+                }
+            }
+
+            // The mood groups: each a horizontal scroller, so a group with twenty genres
+            // stays reachable with a thumb. Tapping a mood opens its page (task 13).
+            for group[g] in Explore.mood-groups: VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                Text {
+                    text: group.title;
+                    color: Palette.text-primary;
+                    font-size: Typography.section-header;
+                    font-weight: Typography.section-header-weight;
+                }
+                MoodRow {
+                    moods: group.moods;
+                    group: g;
+                }
+            }
+        }
+    }
+}
+
+export component MoodPage inherits Rectangle {
+    in property <length> safe-top: 0px;
+    background: Palette.background;
+    accessible-role: none;
+
+    property <bool> empty: Explore.mood-shelves.length == 0;
+
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: body.preferred-height;
+
+        body := VerticalLayout {
+            padding-top: root.safe-top + Palette.spacing-unit * 4;
+            padding-left: Palette.spacing-unit * 4;
+            padding-right: Palette.spacing-unit * 4;
+            padding-bottom: Palette.spacing-unit * 10;
+            spacing: Palette.spacing-unit * 5;
+
+            Text {
+                text: Explore.mood-title;
+                color: Palette.text-primary;
+                font-size: Typography.large-title;
+                font-weight: Typography.large-title-weight;
+            }
+
+            if Explore.mood-loading && root.empty: VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                for i in 5: Rectangle {
+                    height: Math.mod(i, 2) == 0 ? 28px : 140px;
+                    border-radius: Palette.radius-m;
+                    background: Palette.control-fill;
+                }
+            }
+
+            if Explore.mood-error != "" && root.empty: VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                Text {
+                    text: Explore.mood-error;
+                    color: Palette.text-secondary;
+                    font-size: Typography.subhead;
+                    font-weight: Typography.subhead-weight;
+                    wrap: word-wrap;
+                }
+                TextButton {
+                    label: Explore.retry-label;
+                    accent: true;
+                    clicked => {
+                        Explore.mood-retry();
+                    }
+                }
+            }
+
+            for shelf[i] in Explore.mood-shelves: VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+
+                if shelf.kind == 0: Shelf {
+                    title: shelf.title;
+                    show-see-all: false;
+                    error-label: Explore.empty-label;
+                    items: shelf.cards;
+                    item-clicked(idx) => {
+                        Explore.mood-card-clicked(i, idx);
+                    }
+                }
+
+                if shelf.kind == 1: VerticalLayout {
+                    spacing: 0px;
+                    Text {
+                        text: shelf.title;
+                        color: Palette.text-primary;
+                        font-size: Typography.section-header;
+                        font-weight: Typography.section-header-weight;
+                    }
+                    for row[j] in shelf.rows: TrackRow {
+                        title: row.title;
+                        artist: row.artist;
+                        duration: row.duration;
+                        artwork: row.artwork;
+                        menu-label: Explore.menu-label;
+                        clicked => {
+                            Explore.mood-song-clicked(i, j);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -3,14 +3,16 @@ import { Typography } from "theme/typography.slint";
 import { Shell } from "shell.slint";
 import { Nav } from "nav.slint";
 import { Home } from "home.slint";
+import { Explore } from "explore.slint";
 import { GalleryText } from "components/gallery-text.slint";
 
 // Re-exported so the generated Rust API carries the globals: android_main reaches
 // `window.global::<Palette>()` to write the tokens (07 §7.3), `window.global::<Nav>()`
-// to wire the navigation (09), `window.global::<Home>()` to fill task 11's Home and
+// to wire the navigation (09), `window.global::<Home>()` to fill task 11's Home,
+// `window.global::<Explore>()` to fill task 13's Explore and mood pages, and
 // `window.global::<GalleryText>()` to fill task 10's gallery labels. An import alone
 // keeps them inside the .slint world — task 08's build caught it.
-export { Palette, Typography, Nav, Home, GalleryText }
+export { Palette, Typography, Nav, Home, Explore, GalleryText }
 
 // The window around the shell (task 09). Its only jobs are the ones only the Window
 // element can do: the safe-area insets the backend reports (the shell's padding), the

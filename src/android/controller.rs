@@ -22,7 +22,7 @@ pub const TAB_COUNT: usize = 4;
 /// A page on the stack above a tab's root. Task 09 pushes only the placeholder detail
 /// page; tasks 13-17 replace it with the real entries (album, playlist, artist, mood,
 /// settings), each carrying its id.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Page {
     Detail,
     /// Task 10's component gallery. It is only pushed by the debug build's probe, but
@@ -32,6 +32,9 @@ pub enum Page {
     /// list can be stress-tested before the Library page (task 16) reaches it for real;
     /// album and playlist pages (task 15) reuse the same surface.
     TrackList,
+    /// Task 13's Moods & genres category, opened from Explore. It carries the category's
+    /// browse params, which is also the key its `Resp::Mood` is matched by.
+    Mood(String),
 }
 
 /// The tabs and their stacks. Kept alive for the window's lifetime by the callbacks that
@@ -64,21 +67,25 @@ impl Navigator {
     /// The title of the topmost page, if any. The placeholder page names itself (the
     /// same title at every level); real pages carry their own with their entry.
     pub fn top_title(&self) -> Option<String> {
-        self.stacks.borrow()[self.tab.get()].last().map(|page| match page {
-            Page::Detail => crate::tr!("nav-page-title").to_owned(),
-            Page::Gallery => crate::tr!("components-title").to_owned(),
-            Page::TrackList => crate::tr!("android-home-list-title").to_owned(),
+        self.stacks.borrow()[self.tab.get()].last().and_then(|page| match page {
+            Page::Detail => Some(crate::tr!("nav-page-title").to_owned()),
+            Page::Gallery => Some(crate::tr!("components-title").to_owned()),
+            Page::TrackList => Some(crate::tr!("android-home-list-title").to_owned()),
+            // The mood page draws its own title from the loaded category (Explore.mood-title),
+            // so there is nothing for the shell's top-title line to add.
+            Page::Mood(_) => None,
         })
     }
 
     /// Which kind of page is on top (0 the detail placeholder, 1 the gallery, 2 the
-    /// track list). The shell picks its page body from this; an empty stack is 0 and is
-    /// not drawn.
+    /// track list, 3 the mood page). The shell picks its page body from this; an empty
+    /// stack is 0 and is not drawn.
     pub fn top_kind(&self) -> i32 {
         match self.stacks.borrow()[self.tab.get()].last() {
             None | Some(Page::Detail) => 0,
             Some(Page::Gallery) => 1,
             Some(Page::TrackList) => 2,
+            Some(Page::Mood(_)) => 3,
         }
     }
 
@@ -105,6 +112,12 @@ impl Navigator {
     /// debug build's stress probe calls it; task 15's album and playlist pages will.
     pub fn push_track_list(&self) {
         self.stacks.borrow_mut()[self.tab.get()].push(Page::TrackList);
+    }
+
+    /// Puts a Moods & genres category's page (task 13) on top of the current tab's stack.
+    /// Back pops it through the same path as any other page.
+    pub fn push_mood(&self, params: String) {
+        self.stacks.borrow_mut()[self.tab.get()].push(Page::Mood(params));
     }
 
     /// Pops the current tab's top page. False when that stack is already at its root,
@@ -304,6 +317,31 @@ pub fn home_labels() -> HomeLabels {
     }
 }
 
+/// Explore's fixed strings (task 13), through `tr!` like every string the app shows. The
+/// section titles are the desktop's own ids, so the two screens read the same; the mood
+/// and group names come from `browse_label` instead, because they are catalogue data.
+pub struct ExploreLabels {
+    pub title: &'static str,
+    pub retry: &'static str,
+    pub empty: &'static str,
+    pub new_releases: &'static str,
+    pub top: &'static str,
+    pub charts: &'static str,
+    pub menu: &'static str,
+}
+
+pub fn explore_labels() -> ExploreLabels {
+    ExploreLabels {
+        title: crate::tr!("nav-explore"),
+        retry: crate::tr!("android-home-retry"),
+        empty: crate::tr!("android-home-empty"),
+        new_releases: crate::tr!("nav-new-releases"),
+        top: crate::tr!("nav-top-songs"),
+        charts: crate::tr!("nav-charts"),
+        menu: crate::tr!("android-home-menu"),
+    }
+}
+
 /// The Home feed's pagination state (task 12): the view the page binds plus the
 /// continuation token and the in-flight guard. Pure Rust — no Slint and no JNI — so the
 /// host tests below drive the whole state machine (02 §12).
@@ -394,19 +432,194 @@ impl HomeFeed {
     }
 }
 
+// ------------------------------------------------------- Explore and Moods (task 13)
+
+/// One mood button of Explore: its name and YouTube's own stripe colour (ARGB), drawn the
+/// way the desktop draws it. The colour is content from the catalogue, not a themed token,
+/// so it does not go through `Palette` (07 §7.4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MoodButtonView {
+    pub title: String,
+    pub params: String,
+    pub color: u32,
+}
+
+/// A "Moods & moments" / "Genres" group of Explore.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MoodGroupView {
+    pub title: String,
+    pub moods: Vec<MoodButtonView>,
+}
+
+/// Explore in the shape the page binds (task 13): popular new releases, top songs, charts
+/// and the mood groups that open their own pages.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExploreView {
+    pub loading: bool,
+    pub error: Option<String>,
+    pub new_albums: Vec<HomeCardView>,
+    pub top: Vec<HomeRowView>,
+    pub charts: Vec<HomeCardView>,
+    pub moods: Vec<MoodGroupView>,
+}
+
+/// A Moods & genres category's page: shelves of playlists and songs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MoodPageView {
+    pub params: String,
+    pub title: String,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub shelves: Vec<HomeShelfView>,
+}
+
+/// Maps one `Resp::Explore` to the page model. Pure Rust (the `ytm` types in, view types
+/// out), so it runs on the host in the normal test suite as well as on the phone.
+pub(crate) fn explore_view(page: &crate::backend::Explore) -> ExploreView {
+    ExploreView {
+        loading: false,
+        error: None,
+        new_albums: page.new_albums.iter().map(card_view).collect(),
+        top: page.top.iter().map(row_view).collect(),
+        charts: page.charts.iter().map(card_view).collect(),
+        moods: page.moods.iter().map(mood_group_view).collect(),
+    }
+}
+
+fn mood_group_view(group: &crate::ytm::MoodGroup) -> MoodGroupView {
+    MoodGroupView {
+        title: browse_label(&group.title),
+        moods: group
+            .moods
+            .iter()
+            .map(|mood| MoodButtonView { title: browse_label(&mood.title), params: mood.params.clone(), color: mood.color })
+            .collect(),
+    }
+}
+
+/// Maps one `Resp::Mood` to the mood page's model. Its title goes through the same
+/// browse-category translation as the button that opened it.
+pub(crate) fn mood_view(page: &crate::ytm::MoodPage) -> MoodPageView {
+    MoodPageView {
+        params: page.params.clone(),
+        title: browse_label(&page.title),
+        loading: false,
+        error: None,
+        shelves: page.shelves.iter().map(shelf_view).collect(),
+    }
+}
+
+/// [`crate::model::browse_label`] borrows (the id's own string, or the title as it
+/// arrived), so the views own a copy.
+fn browse_label(title: &str) -> String {
+    crate::model::browse_label(title).to_owned()
+}
+
+/// Explore's loaded-or-loading state (task 13). It loads once on the first visit to the
+/// tab; a failure keeps an error for the retry button. Pure Rust, so the host tests below
+/// drive it (02 §12).
+#[derive(Default)]
+pub struct ExploreState {
+    view: ExploreView,
+    /// A request is on its way.
+    requested: bool,
+    /// A first answer already arrived, so visiting the tab again does not refetch.
+    loaded: bool,
+}
+
+impl ExploreState {
+    pub fn begin(&mut self) {
+        self.requested = true;
+        self.view.loading = true;
+        self.view.error = None;
+    }
+
+    pub fn on_explore(&mut self, page: &crate::backend::Explore) {
+        self.requested = false;
+        self.loaded = true;
+        self.view = explore_view(page);
+    }
+
+    pub fn on_error(&mut self, message: &str) {
+        if !self.requested {
+            return;
+        }
+        self.requested = false;
+        self.view.loading = false;
+        if self.view.new_albums.is_empty() && self.view.top.is_empty() && self.view.charts.is_empty() && self.view.moods.is_empty() {
+            self.view.error = Some(message.to_owned());
+        }
+    }
+
+    /// Whether the tab still has to ask the backend (nothing loaded, nothing on the way).
+    pub fn needs_load(&self) -> bool {
+        !self.loaded && !self.requested
+    }
+}
+
+/// A mood's page state (task 13). `requested` keys which `Resp::Mood` is current: an
+/// answer for a category the user has left is dropped rather than shown.
+#[derive(Default)]
+pub struct MoodState {
+    view: MoodPageView,
+    requested: Option<String>,
+}
+
+impl MoodState {
+    pub fn begin(&mut self, params: &str, title: &str) {
+        if self.view.params == params {
+            self.view.title = title.to_owned();
+            self.view.loading = true;
+            self.view.error = None;
+        } else {
+            self.view = MoodPageView { params: params.to_owned(), title: title.to_owned(), loading: true, ..MoodPageView::default() };
+        }
+        self.requested = Some(params.to_owned());
+    }
+
+    pub fn on_mood(&mut self, page: &crate::ytm::MoodPage) {
+        if self.requested.as_deref() != Some(page.params.as_str()) {
+            return;
+        }
+        self.requested = None;
+        let shown = self.view.title.clone();
+        let mut view = mood_view(page);
+        // YouTube sometimes sends no header, so the name the button carried stays.
+        if view.title.is_empty() {
+            view.title = shown;
+        }
+        self.view = view;
+    }
+
+    pub fn on_error(&mut self, message: &str) {
+        if self.requested.is_none() {
+            return;
+        }
+        self.requested = None;
+        self.view.loading = false;
+        if self.view.shelves.is_empty() {
+            self.view.error = Some(message.to_owned());
+        }
+    }
+}
+
 /// The bridge (task 11): the backend's answers drained on the UI thread, Home mapped to
 /// [`HomeView`], and the 5,000-row probe that proves the virtualised list.
 ///
 /// It owns no drawing and no Slint types. The cdylib calls [`Controller::drain`] from its
 /// frame timer, publishes the view it returns, and forwards the page's callbacks here.
 /// Page-specific answers (an album, a search, lyrics…) are left for their tasks 12-25;
-/// this bridge only claims Home plus the shared error surface.
+/// this bridge claims Home and, from task 13, Explore and the mood pages it opens, plus
+/// the shared error surface.
 pub struct Controller {
     backend: Backend,
     responses: Receiver<Resp>,
     feed: RefCell<HomeFeed>,
     list: RefCell<Vec<HomeRowView>>,
     list_title: RefCell<String>,
+    /// Task 13: Explore's feed and the mood page it opens.
+    explore: RefCell<ExploreState>,
+    mood: RefCell<MoodState>,
     changed: Cell<bool>,
 }
 
@@ -422,6 +635,8 @@ impl Controller {
             feed: RefCell::new(HomeFeed::loading()),
             list: RefCell::new(Vec::new()),
             list_title: RefCell::new(String::new()),
+            explore: RefCell::new(ExploreState::default()),
+            mood: RefCell::new(MoodState::default()),
             changed: Cell::new(false),
         };
         controller.request_home();
@@ -455,6 +670,61 @@ impl Controller {
         }
     }
 
+    /// Loads Explore the first time the tab is shown (task 13); a later visit keeps what
+    /// was already loaded.
+    pub fn ensure_explore(&self) {
+        if !self.explore.borrow().needs_load() {
+            return;
+        }
+        self.explore.borrow_mut().begin();
+        self.backend.request(Req::Explore(Vec::new()));
+        self.changed.set(true);
+    }
+
+    /// The retry button on a failed Explore: it has nothing loaded, so it refetches.
+    pub fn refresh_explore(&self) {
+        self.explore.borrow_mut().begin();
+        self.backend.request(Req::Explore(Vec::new()));
+        self.changed.set(true);
+    }
+
+    /// Opens a mood's page: the caller pushes the page, the request goes here.
+    pub fn request_mood(&self, params: &str, title: &str) {
+        self.mood.borrow_mut().begin(params, title);
+        self.backend.request(Req::Mood(params.to_owned()));
+        self.changed.set(true);
+    }
+
+    /// The retry button on a failed mood page: asks for the same category again.
+    pub fn refresh_mood(&self) {
+        let (params, title) = {
+            let view = self.mood.borrow();
+            (view.view.params.clone(), view.view.title.clone())
+        };
+        if params.is_empty() {
+            return;
+        }
+        self.mood.borrow_mut().begin(&params, &title);
+        self.backend.request(Req::Mood(params));
+        self.changed.set(true);
+    }
+
+    /// The `(title, params)` of one mood button, or `None` when Explore has not loaded or
+    /// the indices are out of range.
+    pub fn mood_button(&self, group: usize, mood: usize) -> Option<(String, String)> {
+        let explore = self.explore.borrow();
+        let mood = explore.view.moods.get(group)?.moods.get(mood)?;
+        Some((mood.title.clone(), mood.params.clone()))
+    }
+
+    pub fn explore(&self) -> ExploreView {
+        self.explore.borrow().view.clone()
+    }
+
+    pub fn mood(&self) -> MoodPageView {
+        self.mood.borrow().view.clone()
+    }
+
     /// Drains what the backend answered since the last call. The caller repaints when
     /// true. Never blocks: the UI thread must not wait for the network (02 §3).
     pub fn drain(&self) -> bool {
@@ -469,8 +739,22 @@ impl Controller {
                     self.feed.borrow_mut().on_home_more(&page);
                     changed = true;
                 }
+                // Task 13: Explore and the mood pages it opens.
+                Resp::Explore(page) => {
+                    self.explore.borrow_mut().on_explore(&page);
+                    changed = true;
+                }
+                Resp::Mood(page) => {
+                    self.mood.borrow_mut().on_mood(&page);
+                    changed = true;
+                }
                 Resp::Error(message) => {
+                    // An error carries no page key, so every view that is waiting is told;
+                    // one that is not loading ignores it (HomeFeed shows it only when it
+                    // has no shelves; Explore and Mood only while their request is out).
                     self.feed.borrow_mut().on_error(&message);
+                    self.explore.borrow_mut().on_error(&message);
+                    self.mood.borrow_mut().on_error(&message);
                     log::warn!("android controller: {message}");
                     changed = true;
                 }
@@ -788,5 +1072,65 @@ mod tests {
         assert_eq!(shelf_title("Quick picks"), crate::tr!("nav-quick-picks"));
         assert_eq!(shelf_title("Your mixes"), crate::tr!("nav-your-mixes"));
         assert_eq!(shelf_title("Christmas hits"), "Christmas hits", "a data title stays as it arrives");
+    }
+
+    #[test]
+    fn a_mood_page_is_its_own_kind_and_pops_back() {
+        let nav = Navigator::new();
+        nav.select_tab(1);
+        nav.push_mood("p1".into());
+        assert_eq!(nav.top_kind(), 3, "the mood page is the top page");
+        assert!(nav.top_title().is_none(), "the mood page draws its own title");
+        assert!(nav.pop(), "Back closes the mood page");
+        assert_eq!(nav.top_kind(), 0);
+    }
+
+    #[test]
+    fn explore_loads_once_and_keeps_its_error_for_the_retry() {
+        let mut explore = ExploreState::default();
+        assert!(explore.needs_load());
+        explore.begin();
+        assert!(!explore.needs_load(), "a request is already on its way");
+        explore.on_error("no network");
+        assert!(explore.view.error.is_some(), "an empty Explore names the failure");
+        assert!(explore.needs_load(), "the retry can ask again");
+
+        explore.begin();
+        explore.on_explore(&crate::backend::Explore {
+            new_albums: vec![],
+            charts: vec![],
+            top: vec![],
+            moods: vec![crate::ytm::MoodGroup { title: "Genres".into(), moods: vec![] }],
+        });
+        assert!(!explore.needs_load(), "a loaded Explore is not fetched again");
+        assert_eq!(explore.view.moods[0].title, crate::tr!("mood-group-genres"), "the group name is translated");
+        assert!(explore.view.error.is_none());
+    }
+
+    #[test]
+    fn a_mood_button_carries_its_translated_name_and_params() {
+        let group = crate::ytm::MoodGroup {
+            title: "Moods & moments".into(),
+            moods: vec![crate::ytm::Mood { title: "Chill".into(), params: "p1".into(), color: 0xFFA4_C5FF }],
+        };
+        let view = mood_group_view(&group);
+        assert_eq!(view.title, crate::tr!("mood-group-moments"));
+        assert_eq!(view.moods[0].title, crate::tr!("mood-chill"));
+        assert_eq!(view.moods[0].params, "p1");
+        assert_eq!(view.moods[0].color, 0xFFA4_C5FF, "the stripe colour stays as YouTube sent it");
+    }
+
+    #[test]
+    fn a_mood_answer_for_another_category_is_dropped() {
+        let mut mood = MoodState::default();
+        mood.begin("p1", "Chill");
+        assert_eq!(mood.view.title, "Chill", "the button's name shows while loading");
+        // An answer for the category the user left behind is not shown.
+        mood.on_mood(&crate::ytm::MoodPage { params: "p0".into(), title: "Party".into(), shelves: vec![] });
+        assert_eq!(mood.view.params, "p1");
+        assert!(mood.view.loading, "still waiting for p1");
+        mood.on_mood(&crate::ytm::MoodPage { params: "p1".into(), title: "Chill".into(), shelves: vec![] });
+        assert!(!mood.view.loading);
+        assert_eq!(mood.view.params, "p1");
     }
 }

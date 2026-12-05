@@ -113,6 +113,9 @@ export component Shelf inherits Rectangle {
     in property <string> see-all-label;
     in property <string> error-label;
     in property <[ShelfItem]> items;
+    // Explore's shelves are complete lists with nothing behind a "See all" (task 13), so
+    // they hide the button; the gallery and Home keep it.
+    in property <bool> show-see-all: true;
     callback see-all();
     callback item-clicked(int);
 
@@ -147,7 +150,7 @@ export component Shelf inherits Rectangle {
                 wrap: no-wrap;
             }
 
-            TextButton {
+            if root.show-see-all: TextButton {
                 label: root.see-all-label;
                 enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
                 highlighted: root.state == ComponentState.pressed;
