@@ -57,6 +57,16 @@ static ACTIVE: OnceLock<Setting> = OnceLock::new();
 
 /// Read the setting once at launch (child processes take their parent's).
 pub fn init(data_dir: &Path) {
+    // Android is always direct (task 07, D15). There is no proxy screen there, and what
+    // the phone calls a system proxy (a Wi-Fi HTTP proxy in the JVM) is invisible to the
+    // rustls socket underneath reqwest: honouring half of it would send some traffic one
+    // way and the rest another. The sign-in WebView (task 23) keeps its own handling.
+    #[cfg(target_os = "android")]
+    let s = {
+        let _ = data_dir;
+        Setting::Off
+    };
+    #[cfg(not(target_os = "android"))]
     let s = match std::env::var(CHILD_ENV) {
         Ok(v) if v == "off" => Setting::Off,
         Ok(v) if v == "system" => Setting::System,
@@ -66,6 +76,13 @@ pub fn init(data_dir: &Path) {
     if let Some(p) = s.resolve() {
         log::info!("proxy: {} ({})", s.label(), redact(&p));
     }
+    #[cfg(target_os = "android")]
+    log::info!(
+        "network: direct, no system proxy; connect {} s, read {} s, idle {} s",
+        timeouts().0,
+        timeouts().1,
+        timeouts().2
+    );
     let _ = ACTIVE.set(s);
 }
 
@@ -151,13 +168,28 @@ fn build_for(n: u32) -> reqwest::Client {
         }
         _ => apply(reqwest::Client::builder()),
     };
-    b.connect_timeout(Duration::from_secs(if active().resolve().is_some() { 15 } else { 5 }))
-        .pool_idle_timeout(Duration::from_secs(30))
+    // A phone's radio sleeps: the first request after a silence can take seconds just to
+    // open, so connecting gets more room; a connection that goes quiet gets less, because
+    // a dead stream must fail while the user is still looking at the screen, and the radio
+    // should be let go sooner (task 07). The desktop keeps its values (a proxy may be a
+    // Tor circuit, which gets the longer connect).
+    let (connect, read, idle) = timeouts();
+    // The desktop has always given a proxy 15 s to connect (it may be a Tor circuit);
+    // Android is always direct, so it keeps the value from `timeouts`.
+    #[cfg(not(target_os = "android"))]
+    let connect = if active().resolve().is_some() { 15 } else { connect };
+    b.connect_timeout(Duration::from_secs(connect))
+        .pool_idle_timeout(Duration::from_secs(idle))
         // A server that stops sending mid-response; streams have their own, tighter check.
-        .read_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(read))
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36")
         .build()
         .unwrap_or_default()
+}
+
+/// (connect, read, pool idle) in seconds for the shared client (see [`build_for`]).
+const fn timeouts() -> (u64, u64, u64) {
+    if cfg!(target_os = "android") { (10, 20, 15) } else { (5, 30, 30) }
 }
 
 /// Whether the proxy can be asked for another exit: a SOCKS proxy without a sign-in
@@ -306,6 +338,9 @@ async fn relay_one(client: &mut TcpStream) -> anyhow::Result<()> {
 /// authenticated proxy asks for it in the window.) WebKitGTK goes by the desktop's
 /// proxy settings, which outside GNOME and KDE are usually none: it's told whichever
 /// proxy is in effect. `unbound`: no device-bound sessions (see `login::run`).
+/// Desktop only: Android's sign-in is a WebView activity (task 23), which carries its
+/// own proxy handling.
+#[cfg(not(target_os = "android"))]
 pub fn webview(b: wry::WebViewBuilder<'_>, unbound: bool) -> wry::WebViewBuilder<'_> {
     #[cfg(windows)]
     {

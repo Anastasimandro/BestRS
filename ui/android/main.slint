@@ -1,0 +1,70 @@
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+import { Shell } from "shell.slint";
+import { Nav } from "nav.slint";
+import { Home } from "home.slint";
+import { Explore } from "explore.slint";
+import { GalleryText } from "components/gallery-text.slint";
+
+// Re-exported so the generated Rust API carries the globals: android_main reaches
+// `window.global::<Palette>()` to write the tokens (07 §7.3), `window.global::<Nav>()`
+// to wire the navigation (09), `window.global::<Home>()` to fill task 11's Home,
+// `window.global::<Explore>()` to fill task 13's Explore and mood pages, and
+// `window.global::<GalleryText>()` to fill task 10's gallery labels. An import alone
+// keeps them inside the .slint world — task 08's build caught it.
+export { Palette, Typography, Nav, Home, Explore, GalleryText }
+
+// The window around the shell (task 09). Its only jobs are the ones only the Window
+// element can do: the safe-area insets the backend reports (the shell's padding), the
+// initial focus the Back handler needs, and the probes of tasks 05 and 08, which pass
+// through to the shell's Home tab until Settings exists (task 17).
+export component MainWindow inherits Window {
+    default-font-family: Typography.family;
+
+    // From Rust (tr! in the shared library): no English string lives in this file.
+    in property <string> share-log-label;
+    // The theme switcher's strings: the "next theme" button's label, the current
+    // preset's name (the theme's own, like YouTube Music's titles — data, not ours)
+    // and the current mode's name.
+    in property <string> theme-next-label;
+    in property <string> theme-name-label;
+    in property <string> mode-name-label;
+    // Debug builds only: Rust sets this true, release never shows the switcher.
+    in property <bool> debug-controls: false;
+
+    callback share-log();
+    callback theme-next();
+    callback mode-toggle();
+    callback open-gallery();
+
+    // One background over the whole window, under the system bars too (edge-to-edge).
+    background: Palette.background;
+
+    // Focus starts here, so the shell's FocusScope sees the system Back.
+    forward-focus: shell;
+
+    shell := Shell {
+        safe-top: root.safe-area-insets.top;
+        safe-bottom: root.safe-area-insets.bottom;
+        safe-left: root.safe-area-insets.left;
+        safe-right: root.safe-area-insets.right;
+        debug-controls: root.debug-controls;
+        share-log-label: root.share-log-label;
+        theme-next-label: root.theme-next-label;
+        theme-name-label: root.theme-name-label;
+        mode-name-label: root.mode-name-label;
+
+        share-log => {
+            root.share-log();
+        }
+        theme-next => {
+            root.theme-next();
+        }
+        mode-toggle => {
+            root.mode-toggle();
+        }
+        open-gallery => {
+            root.open-gallery();
+        }
+    }
+}

@@ -1,0 +1,52 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- PARTIAL_WAKE_LOCK while a track plays, released on pause (02 §7): measured on
+         `garnet`, the cached-app freezer otherwise suspends the process minutes into a
+         screen-locked playback. The playback service (task 22) keeps holding one. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- enableOnBackInvokedCallback: from Android 13 the system only calls the app's
+         OnBackInvokedCallback (i-slint-backend-android-activity registers one) when the
+         app opts in; without it Back is handled by the Java Activity and finishes it
+         before Slint sees the key, so the shell could never pop its page stack. -->
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.BestRS"
+        android:hardwareAccelerated="true"
+        android:enableOnBackInvokedCallback="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density"
+            android:windowSoftInputMode="adjustResize">
+            <!-- NativeActivity loads libbestrs_android.so and calls its android_main. -->
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="bestrs_android" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Serves filesDir/logs to the app the user picks in the share sheet, one
+             temporary read grant at a time (task 05). Not exported, so nothing else can
+             ask for the log by itself. The authority matches LogSharing.kt. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="io.bestrs.logs"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

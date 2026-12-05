@@ -1,0 +1,269 @@
+// The debug gallery (task 10): every component in its five states on one scrollable
+// page, so the library can be checked on the phone before the real pages exist. Release
+// builds never push this page (the Rust callback only exists in debug builds), so it is
+// not in the user's navigation.
+//
+// The gallery has no product strings of its own: every label comes from GalleryText,
+// which Rust fills through tr! (no English text in the .slint files).
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { ComponentState } from "types.slint";
+import { GalleryText } from "gallery-text.slint";
+import { TrackRow } from "track-row.slint";
+import { Shelf } from "shelf.slint";
+import { CollapsingHeader } from "collapsing-header.slint";
+import { Chip } from "chip.slint";
+import { Sheet } from "sheet.slint";
+import { Slider } from "slider.slint";
+import { Skeleton } from "skeleton.slint";
+import { Snackbar } from "snackbar.slint";
+import { TabBar } from "tab-bar.slint";
+import { MiniPlayer } from "mini-player.slint";
+
+component StateCaption inherits Text {
+    in property <string> caption;
+    text: root.caption;
+    color: Palette.text-secondary;
+    font-size: Typography.footnote;
+    font-weight: Typography.footnote-weight;
+}
+
+component SectionTitle inherits Text {
+    in property <string> caption;
+    text: root.caption;
+    color: Palette.text-primary;
+    font-size: Typography.section-header;
+    font-weight: Typography.section-header-weight;
+}
+
+export component ComponentGallery inherits Rectangle {
+    in property <length> safe-top: 0px;
+
+    background: Palette.background;
+    accessible-role: none;
+
+    pure function state-of(index: int) -> ComponentState {
+        if (index == 0) { return ComponentState.normal; }
+        if (index == 1) { return ComponentState.pressed; }
+        if (index == 2) { return ComponentState.disabled; }
+        if (index == 3) { return ComponentState.loading; }
+        return ComponentState.error;
+    }
+
+    // Flickable, not the std-widgets ScrollView: the gallery is drawn from the same
+    // tokens as the rest, and a bare Flickable keeps its scrollbar out of the identity.
+    Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: content.preferred-height;
+
+        content := VerticalLayout {
+            width: parent.width;
+            padding-top: root.safe-top + Palette.spacing-unit * 4;
+            padding-left: Palette.spacing-unit * 4;
+            padding-right: Palette.spacing-unit * 4;
+            padding-bottom: Palette.spacing-unit * 10;
+            spacing: Palette.spacing-unit * 8;
+
+            Text {
+                text: GalleryText.title;
+                color: Palette.text-primary;
+                font-size: Typography.large-title;
+                font-weight: Typography.large-title-weight;
+            }
+
+            // Track row
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.track-row-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    TrackRow {
+                        state: root.state-of(i);
+                        artwork: GalleryText.demo-artwork;
+                        title: GalleryText.demo-title;
+                        artist: GalleryText.demo-artist;
+                        duration: GalleryText.demo-duration;
+                        menu-label: GalleryText.menu-label;
+                    }
+                }
+            }
+
+            // Shelf
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.shelf-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    Shelf {
+                        state: root.state-of(i);
+                        title: GalleryText.demo-section;
+                        see-all-label: GalleryText.see-all-label;
+                        error-label: GalleryText.demo-error;
+                        items: [
+                            {
+                                title: GalleryText.demo-title,
+                                subtitle: GalleryText.demo-artist,
+                                artwork: GalleryText.demo-artwork,
+                            },
+                            {
+                                title: GalleryText.demo-title,
+                                subtitle: GalleryText.demo-artist,
+                                artwork: GalleryText.demo-artwork,
+                            },
+                        ];
+                    }
+                }
+            }
+
+            // Collapsing header
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.collapsing-header-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    CollapsingHeader {
+                        state: root.state-of(i);
+                        artwork: GalleryText.demo-artwork;
+                        title: GalleryText.demo-title;
+                        subtitle: GalleryText.demo-artist;
+                        collapse: 0.0;
+                        play-label: GalleryText.play-label;
+                        shuffle-label: GalleryText.shuffle-label;
+                        loading-label: GalleryText.loading-label;
+                    }
+                }
+            }
+
+            // Chip
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.chip-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    Chip {
+                        state: root.state-of(i);
+                        label: GalleryText.demo-chip;
+                        selected: false;
+                    }
+                }
+            }
+
+            // Sheet
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.sheet-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    Sheet {
+                        state: root.state-of(i);
+                        title: GalleryText.demo-sheet-title;
+                        close-label: GalleryText.close-label;
+                        loading-label: GalleryText.loading-label;
+                        error-label: GalleryText.demo-error;
+                        rows: [
+                            {
+                                label: GalleryText.demo-row-title,
+                                detail: GalleryText.demo-row-detail,
+                                destructive: false,
+                                enabled: true,
+                            },
+                            {
+                                label: GalleryText.demo-row-title,
+                                detail: "",
+                                destructive: true,
+                                enabled: true,
+                            },
+                        ];
+                    }
+                }
+            }
+
+            // Slider
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.slider-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    Slider {
+                        state: root.state-of(i);
+                        value: 0.4;
+                        label: GalleryText.demo-section;
+                    }
+                }
+            }
+
+            // Skeleton
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.skeleton-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    Skeleton {
+                        state: root.state-of(i);
+                        label: GalleryText.loading-label;
+                    }
+                }
+            }
+
+            // Snackbar
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.snackbar-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    Snackbar {
+                        state: root.state-of(i);
+                        message: GalleryText.demo-message;
+                        action-label: GalleryText.demo-action;
+                    }
+                }
+            }
+
+            // Tab bar
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.tab-bar-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    TabBar {
+                        labels: GalleryText.tab-labels;
+                        selected: 0;
+                        state: root.state-of(i);
+                    }
+                }
+            }
+
+            // Mini player
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                SectionTitle { caption: GalleryText.mini-player-title; }
+                for i in 5: VerticalLayout {
+                    spacing: 2px;
+                    StateCaption { caption: GalleryText.state-labels[i]; }
+                    MiniPlayer {
+                        state: root.state-of(i);
+                        artwork: GalleryText.demo-artwork;
+                        title: GalleryText.demo-title;
+                        artist: GalleryText.demo-artist;
+                        playing: i == 1;
+                        play-label: GalleryText.play-label;
+                        pause-label: GalleryText.pause-label;
+                        next-label: GalleryText.next-label;
+                    }
+                }
+            }
+        }
+    }
+}

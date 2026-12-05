@@ -1,0 +1,625 @@
+//! The app's folders and the context Android hands Rust, read once over JNI at startup
+//! (02 §5, D9). `android-activity` initializes `ndk-context` with the JavaVM and a
+//! global reference to the Application before it calls `android_main`, so the queries
+//! here go through that context and need no Kotlin of our own.
+//!
+//! Everything is read once into statics: the accessors are plain memory reads, so no
+//! call site can reach JNI per frame (02 §4), and none of this talks to the network.
+//! A failed query leaves that folder unknown and its accessor returns an empty path —
+//! writes then fail where they happen and the log says why, instead of the app guessing
+//! a path that isn't its own.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, unbounded};
+use jni::objects::{Global, JObject, JObjectArray};
+use jni::JValue;
+
+use crate::audio::{AudioEvent, AudioHandle};
+use crate::backend::{Backend, Resp};
+
+static FILES_DIR: OnceLock<PathBuf> = OnceLock::new();
+static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static NO_BACKUP_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Reads the app's folders from the Application context over JNI and makes up the
+/// layout the rest of the port expects. Called once from `android_main`, on the main
+/// thread, before anything that could want a path.
+pub fn init() {
+    match query() {
+        Ok((files, cache, no_backup)) => {
+            log::info!(
+                "platform: filesDir {}, cacheDir {}, noBackupFilesDir {}",
+                files.display(),
+                cache.display(),
+                no_backup.display()
+            );
+            let _ = FILES_DIR.set(files);
+            let _ = CACHE_DIR.set(cache);
+            let _ = NO_BACKUP_DIR.set(no_backup);
+            ensure_layout();
+        }
+        Err(e) => log::error!("platform: reading the app folders over JNI failed: {e:#}"),
+    }
+}
+
+/// Folders the app fills in as it runs, made up front so their first use is a plain
+/// write (and so a debug install shows the layout to `run-as`, which needs no root).
+/// A folder that can't be made is only logged: nothing has been lost, and every writer
+/// creates its folder again on demand.
+fn ensure_layout() {
+    // The session folder is in first position: the vault writes into it (task 04); the
+    // log folder follows so `adb shell run-as io.bestrs ls logs` works from the first
+    // launch (task 05).
+    for dir in [session_dir(), downloads_dir().as_path(), cache_dir().join("thumbs").as_path(), logs_dir().as_path()] {
+        match std::fs::create_dir_all(dir) {
+            Ok(()) => log::info!("platform: ready {}", dir.display()),
+            Err(e) => log::warn!("platform: couldn't create {}: {e}", dir.display()),
+        }
+    }
+}
+
+/// Runs `f` with the Application object, attaching this thread to the JVM if it isn't
+/// already. The caller must be somewhere a class can be found from — the UI thread, which
+/// carries the app's class loader (see `diagnostics::share_log`); a worker thread would
+/// have to load through the Application's own loader.
+///
+/// Used once per user action, never per frame (02 §4).
+pub(crate) fn with_app<R>(
+    f: impl FnOnce(&mut jni::Env<'_>, &jni::objects::JObject<'_>) -> Result<R, jni::errors::Error>,
+) -> Result<R, jni::errors::Error> {
+    // android-activity has set this up before android_main (see the crate's comment);
+    // there is nothing sensible to do if it didn't, so a panic here is the honest outcome.
+    let ctx = ndk_context::android_context();
+    let vm = jni::JavaVM::singleton().unwrap_or_else(|_| {
+        // SAFETY: android-activity's JavaVM pointer, valid for the life of the process;
+        // jni stores it as the process-wide singleton so later callers get the same one.
+        unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
+    });
+    vm.attach_current_thread(|env| {
+        // The Application object android-activity keeps a global reference to. Wrapping
+        // the raw pointer in a JObject is safe (it has no Drop side effects, and we
+        // don't own the reference: android-activity releases it at teardown), and this
+        // is the only place a raw pointer enters Rust code.
+        let app = unsafe { jni::objects::JObject::from_raw(env, ctx.context().cast()) };
+        f(env, &app)
+    })
+}
+
+/// The folders, in filesDir / cacheDir / noBackupFilesDir order.
+fn query() -> Result<(PathBuf, PathBuf, PathBuf), jni::errors::Error> {
+    with_app(|env, app| {
+        let files = context_dir(env, app, jni::jni_str!("getFilesDir"))?;
+        let cache = context_dir(env, app, jni::jni_str!("getCacheDir"))?;
+        let no_backup = context_dir(env, app, jni::jni_str!("getNoBackupFilesDir"))?;
+        Ok((files, cache, no_backup))
+    })
+}
+
+/// Calls `method` on the Application and reads back the folder it names: each Context
+/// getter returns a `java.io.File`, whose `getAbsolutePath` is the plain path.
+fn context_dir(
+    env: &mut jni::Env,
+    app: &jni::objects::JObject,
+    method: &jni::strings::JNIStr,
+) -> Result<PathBuf, jni::errors::Error> {
+    let file = env.call_method(app, method, jni::jni_sig!("()Ljava/io/File;"), &[])?.l()?;
+    if file.as_raw().is_null() {
+        // getNoBackupFilesDir exists from API 21, so this shouldn't happen; an empty
+        // path keeps the app up and says so in the log rather than crashing startup.
+        return Ok(PathBuf::new());
+    }
+    let path = env.call_method(&file, jni::jni_str!("getAbsolutePath"), jni::jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+    // `as_cast` borrows: it checks the object really is a String and hands back a
+    // wrapper that derefs to JString. Its chars are JNI's modified UTF-8, close enough
+    // to UTF-8 for filesystem paths that a lossy read loses nothing in practice.
+    let name = env.as_cast::<jni::objects::JString>(&path)?;
+    Ok(PathBuf::from(name.mutf8_chars(env)?.to_string()))
+}
+
+/// The app's private folder (filesDir): settings, the session, downloads, logs.
+pub fn data_dir() -> &'static Path {
+    FILES_DIR.get().map_or(Path::new(""), |p| p)
+}
+
+/// What the app can fetch again (thumbnails, translations): cacheDir, which the system
+/// may empty at any time (02 §8).
+pub fn cache_dir() -> &'static Path {
+    CACHE_DIR.get().map_or(Path::new(""), |p| p)
+}
+
+/// Like filesDir but excluded from device backups: the session goes here (task 04,
+/// D10 — cookies never leave the device).
+pub fn no_backup_dir() -> &'static Path {
+    NO_BACKUP_DIR.get().map_or(Path::new(""), |p| p)
+}
+
+/// Where the vault keeps the sign-in and the settings stored with it (task 04, D10,
+/// 02 §8): inside noBackupFilesDir, which device backups and transfers never
+/// copy, so the Google cookie stays on this device even if backups are ever switched
+/// on (the manifest's `allowBackup="false"` is the first lock on that door, this is
+/// the second). Resolved once; reads are plain memory, never JNI.
+pub fn session_dir() -> &'static Path {
+    static SESSION_DIR: OnceLock<PathBuf> = OnceLock::new();
+    SESSION_DIR.get_or_init(|| no_backup_dir().join("session"))
+}
+
+/// Where downloaded songs go: filesDir/downloads. App-private (D9): no storage
+/// permission asked, and it survives a reboot and an app update.
+pub fn downloads_dir() -> PathBuf {
+    data_dir().join("downloads")
+}
+
+/// Where the log and the panic files go: filesDir/logs (02 §8). Made with the rest of the
+/// layout at startup; a writer that finds it missing makes it again (`FileSink::open`).
+pub fn logs_dir() -> PathBuf {
+    data_dir().join("logs")
+}
+
+/// Debug builds only (every CI artifact is one; release never compiles this): puts the
+/// file-backed vault through its paces on the device until login (task 23) gives it a
+/// real user there. Launches alternate two steps, each logged under the `bestrs` tag:
+/// one plants a probe secret and reads it back, the next finds it intact — which is
+/// the persistence across launches the task asks for — then deletes it and confirms it
+/// is gone, which is what signing out does. Between launches, `adb shell run-as
+/// io.bestrs ls -l no_backup/session` (no root) shows the file and its 0600 mode.
+pub fn vault_self_check() {
+    const PROBE: &str = "android vault self check";
+    const PLANT: &[u8] = b"planted by the debug self check";
+    let dir = data_dir();
+    match crate::vault::get(PROBE, dir) {
+        Some(bytes) => {
+            log::info!(
+                "vault: probe survived the last launch ({} bytes) - persistence across launches holds",
+                bytes.len()
+            );
+            crate::vault::delete(PROBE, dir);
+            if crate::vault::get(PROBE, dir).is_none() {
+                log::info!("vault: probe deleted - signing out holds");
+            } else {
+                log::error!("vault: probe survived its own delete - signing out is broken");
+            }
+            // Plant again so the next launch can keep checking persistence.
+            if let Err(e) = crate::vault::set(PROBE, dir, PLANT) {
+                log::error!("vault: couldn't replant the probe: {e:#}");
+            }
+        }
+        None => {
+            log::info!("vault: no probe found (as after a sign-out or a first run); planting one");
+            if let Err(e) = crate::vault::set(PROBE, dir, PLANT) {
+                log::error!("vault: couldn't plant the probe: {e:#}");
+                return;
+            }
+            match crate::vault::get(PROBE, dir) {
+                Some(bytes) => log::info!(
+                    "vault: probe read back ({} bytes); `run-as io.bestrs ls -l no_backup/session` should show it 0600",
+                    bytes.len()
+                ),
+                None => log::error!("vault: probe vanished right after planting"),
+            }
+        }
+    }
+}
+
+// --- Audio (task 06) ---
+
+/// The app's audio engine, spawned once. In a static because the engine's thread ends
+/// when its last `AudioHandle` drops (`audio::run` returns on a disconnected channel),
+/// and the Slint loop must outlive this function: the desktop keeps its handle in the
+/// UI App, which the controller bridge (task 11) will mirror by taking it from here.
+static AUDIO: OnceLock<AudioHandle> = OnceLock::new();
+
+/// Spawns the engine and logs its events. Called once from `android_main`, before the
+/// Slint loop, so the device is ready by the time anything asks to play (and a failure
+/// is in the log when the screen comes up).
+///
+/// The engine is the same one the desktop runs: one owner thread (`audio::run`) that
+/// opens cpal's output — on Android the AAudio host, whose JNI side reads `ndk-context`,
+/// already set up by android-activity before `android_main` — at the device's own sample
+/// rate, with rodio's 50 ms callback buffer (`DeviceSinkBuilder::from_device`), and lets
+/// it go again after 30 s of silence. Nothing here stops or starts it for the activity's
+/// lifecycle: background playback is the point (02 §5 rule 3), and AAudio keeps the
+/// stream while the process lives. Device changes and errors come back through the
+/// engine's own `DeviceLost` reopening.
+pub fn start_audio() -> &'static AudioHandle {
+    let (events_tx, events_rx) = unbounded();
+    let audio = AUDIO.get_or_init(|| {
+        // 0.8 and the logarithmic slider are the desktop's defaults; settings persistence
+        // arrives with the controller (task 11). The wake is a no-op for now: nothing in
+        // the Slint tree reads the engine's state yet, and task 11's controller replaces
+        // it with whatever wakes its event loop.
+        crate::audio::spawn(0.8, true, None, events_tx, || {})
+    });
+    log_events(events_rx);
+    watch_awake(audio);
+    audio
+}
+
+/// Drains the engine's events so the channel never fills, logging each under `bestrs`.
+/// The controller (task 11) will consume them for the UI instead; until then the log is
+/// the consumer, which is also how the self-check's progress is followed.
+fn log_events(rx: Receiver<AudioEvent>) {
+    let spawned = std::thread::Builder::new().name("audio-events".into()).spawn(move || {
+        while let Ok(event) = rx.recv() {
+            match event {
+                AudioEvent::Finished { generation } => log::info!("audio: generation {generation} finished"),
+                AudioEvent::Ending { generation } => log::debug!("audio: generation {generation} nears its end"),
+                AudioEvent::PrepareNext { generation } => log::debug!("audio: staging generation {generation} for gapless"),
+                AudioEvent::GaplessAdvanced { generation } => log::info!("audio: gapless advanced to generation {generation}"),
+                AudioEvent::Interrupted { generation, at, failure } => {
+                    log::warn!("audio: generation {generation} interrupted at {at:?} ({}): {}", failure.offer_backup, failure.reason)
+                }
+                AudioEvent::Error(message) => log::warn!("audio: {message}"),
+            }
+        }
+    });
+    // Without the drain thread the channel would just fill up; keep going and let the
+    // first `Start` report the reason in the log.
+    if spawned.is_err() {
+        log::warn!("audio: couldn't spawn the event drain thread");
+    }
+}
+
+/// Debug builds only, like the vault probe: drives the engine through what the task asks
+/// the phone to prove (08 task 06) with a synthesized tone, since the stream resolver
+/// that produces a real song is task 18. `adb logcat -s bestrs` then shows, in order:
+/// the device opening at its native rate (`audio: output device ...`), the tone starting,
+/// the volume change, a pause and a resume, and the position advancing; leaving it
+/// playing is what the 20-minute screen-locked test listens to, and
+/// `adb logcat -s AAudio:V` is the underrun check. Release builds compile nothing here.
+#[cfg(debug_assertions)]
+pub fn audio_self_check(audio: &AudioHandle) {
+    // The command type it drives exists in debug builds only (see `AudioCmd::SelfCheck`).
+    use crate::audio::AudioCmd;
+
+    // The handle is cloned so the driver thread owns its sender: `Builder::spawn`
+    // requires 'static, and callers should not have to hold a `&'static` for that.
+    let audio = audio.clone();
+    let spawned = std::thread::Builder::new().name("audio-self-check".into()).spawn({
+        let status = audio.status.clone();
+        move || {
+            // Volume first, so the tone lands at the level the Volume path set (0.7 on
+            // the logarithmic slider is about -9 dB of a full-scale sine: audible, not
+            // blasting). Then the tone itself, 30 min so the locked test fits inside it.
+            audio.set_volume(0.7);
+            audio.send(AudioCmd::SelfCheck { seconds: 30 * 60 });
+            // Give the engine time to open the device and start, then say where it is.
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            log::info!(
+                "audio: self-check playing {} at {:?} of {:?}, device latency {:?}",
+                status.playing.load(std::sync::atomic::Ordering::Relaxed),
+                status.position(),
+                status.duration(),
+                status.latency()
+            );
+            // Pause and resume through the real commands (the media controls' path from
+            // task 22 on), each state read back from the atomics the UI will read.
+            audio.send(AudioCmd::Pause);
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            log::info!(
+                "audio: self-check after pause: playing {}",
+                status.playing.load(std::sync::atomic::Ordering::Relaxed)
+            );
+            audio.send(AudioCmd::Resume);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            log::info!(
+                "audio: self-check after resume: playing {}, at {:?}",
+                status.playing.load(std::sync::atomic::Ordering::Relaxed),
+                status.position()
+            );
+            // Mute and back (the Volume path with 0.0), then leave it playing for the
+            // screen-locked stretch.
+            audio.set_volume(0.0);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            audio.set_volume(0.7);
+            log::info!("audio: self-check muted and back; leaving the tone playing for the lock test");
+            // Every 5 minutes, where the tone is: the position advancing across the
+            // locked minutes is the log's proof that playback never stopped (the engine
+            // itself is silent while a song plays). Ends with the tone's own `Finished`
+            // (six ticks at 300 s cover the tone's 1800 s; the last lands at its end).
+            for _ in 0..6 {
+                std::thread::sleep(std::time::Duration::from_secs(300));
+                if !status.playing.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                log::info!("audio: self-check still playing, at {:?}", status.position());
+            }
+        }
+    });
+    if spawned.is_err() {
+        log::warn!("audio: couldn't spawn the self-check driver thread");
+    }
+}
+
+// --- Awake: the wake lock the playing state holds (02 §7) ---
+
+/// The wake lock, as a global reference so it survives between state changes: created
+/// once, acquired and released in place, never dropped — it lives as long as the process.
+static WAKE_LOCK: Mutex<Option<Global<JObject>>> = Mutex::new(None);
+/// Whether the lock above is currently acquired.
+static AWAKE_HELD: AtomicBool = AtomicBool::new(false);
+
+/// How long a step down waits before it is taken (`awake.rs`'s GRACE): between songs, or
+/// for a skip, the player stops only for a moment.
+const AWAKE_GRACE: Duration = Duration::from_secs(3);
+
+/// Keeps a `PARTIAL_WAKE_LOCK` while the engine plays (02 §7's row; the matrix's
+/// replacement for `awake.rs`, same state machine minus the video level). Runs its own
+/// thread, polling the engine's playing flag twice a second: JNI runs only when the state
+/// settles, never per frame (02 §4). This is what keeps the music on through the screen
+/// being locked — measured on `garnet`: without it, the ROM's cached-app freezer froze the
+/// process about 15 minutes into a locked playback, audio stalled with it, and it came
+/// back only minutes later. The playback service (task 22) takes the job over inside
+/// Kotlin, where the plan puts it in the long run.
+pub fn watch_awake(status: &AudioHandle) {
+    let status = status.status.clone();
+    let spawned = std::thread::Builder::new().name("awake".into()).spawn(move || {
+        let mut held = false;
+        let mut down_since: Option<Instant> = None;
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            if status.playing.load(Ordering::Relaxed) {
+                down_since = None;
+                if !held && set_awake(true) {
+                    held = true;
+                }
+            } else if held {
+                let since = *down_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= AWAKE_GRACE && set_awake(false) {
+                    held = false;
+                }
+            }
+        }
+    });
+    if spawned.is_err() {
+        log::warn!("awake: couldn't spawn the watcher thread");
+    }
+}
+
+/// Acquires (`want`: true) or releases (false) the wake lock over JNI. Returns whether the
+/// state now matches, so a failure is retried on the next poll instead of forgotten.
+fn set_awake(want: bool) -> bool {
+    if AWAKE_HELD.load(Ordering::Relaxed) == want {
+        return true;
+    }
+    let applied = with_app(|env, app| {
+        let mut cell = WAKE_LOCK.lock().unwrap();
+        if cell.is_none() {
+            // Context.POWER_SERVICE is the string "power". PARTIAL_WAKE_LOCK (flags 1): the
+            // CPU stays on while the screen may sleep, which is exactly "playing" (02 §7).
+            let kind = env.new_string("power")?;
+            let power = env.call_method(app, jni::jni_str!("getSystemService"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[JValue::from(&kind)])?.l()?;
+            let tag = env.new_string("bestrs:playback")?;
+            let lock = env.call_method(&power, jni::jni_str!("newWakeLock"), jni::jni_sig!("(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;"), &[JValue::Int(1), JValue::from(&tag)])?.l()?;
+            *cell = Some(env.new_global_ref(lock)?);
+        }
+        let lock: &JObject = &**cell.as_ref().unwrap();
+        let action = if want { jni::jni_str!("acquire") } else { jni::jni_str!("release") };
+        env.call_method(lock, action, jni::jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+    match applied {
+        Ok(()) => {
+            AWAKE_HELD.store(want, Ordering::Relaxed);
+            log::info!("awake: the wake lock is {} ({})", if want { "held" } else { "released" }, if want { "playing" } else { "paused" });
+            true
+        }
+        Err(e) => {
+            log::warn!("awake: couldn't {} the wake lock: {e:#}", if want { "acquire" } else { "release" });
+            false
+        }
+    }
+}
+
+// --- Network (task 07) ---
+
+/// Whether the phone has a network right now (`ConnectivityManager`). Starts true: before
+/// the first read the honest assumption is that a request may work, and it fails on its
+/// own if it doesn't.
+static ONLINE: AtomicBool = AtomicBool::new(true);
+
+/// Whether Android proved that network reaches the internet. A network says it has
+/// `INTERNET` before its DNS answers, so a request started in between fails to resolve;
+/// the request wrapper waits for this before retrying (task 07).
+static VALIDATED: AtomicBool = AtomicBool::new(true);
+
+/// How often the connection is read. A poll is four JNI calls (never per frame, 02 §4):
+/// fast enough that Wi-Fi handing over to mobile data is seen while a request waits, slow
+/// enough to cost nothing. Android's `NetworkCallback` would push the change instead, but
+/// that needs a Kotlin object implementing a Java interface; the playback service (task
+/// 22) is where Kotlin takes the network side over if it ever needs to.
+const NETWORK_POLL: Duration = Duration::from_secs(2);
+
+/// The app's network side, started once from `android_main` (task 07): the proxy setting
+/// is settled (always direct on Android) before the shared client is built, and the
+/// watcher keeps [`network_online`] current so requests know when to wait.
+pub fn start_network() {
+    crate::proxy::init(data_dir());
+    watch_network();
+}
+
+/// Plain memory reads, safe to call from anywhere (the backend's runtime asks before
+/// every request, and while waiting for one).
+pub fn network_online() -> bool {
+    ONLINE.load(Ordering::Relaxed)
+}
+
+/// Whether that network is proven to reach the internet (see [`VALIDATED`]).
+pub fn network_validated() -> bool {
+    VALIDATED.load(Ordering::Relaxed)
+}
+
+/// Keeps [`ONLINE`] in step with the phone and logs every change: the on-device evidence
+/// for task 07 is this line going away and coming back when the radio is turned off and on.
+fn watch_network() {
+    let spawned = std::thread::Builder::new().name("network".into()).spawn(|| {
+        let mut online = ONLINE.load(Ordering::Relaxed);
+        // When the connection went away, so the line that brings it back can say for how long.
+        let mut gone_since: Option<Instant> = None;
+        let mut announced = false;
+        // A query that fails keeps the last state (see below); say so once, not every poll.
+        let mut reported_error = false;
+        loop {
+            match network_state() {
+                Ok((up, validated)) => {
+                    reported_error = false;
+                    if !announced {
+                        announced = true;
+                        log::info!("network: {} at launch ({})", if up { "online" } else { "offline" }, if validated { "validated" } else { "not validated" });
+                    }
+                    // Validation can arrive after the network does: a retry waits for it
+                    // (task 07), so say when it happens.
+                    let ready = up && validated;
+                    if ready && !VALIDATED.swap(ready, Ordering::Relaxed) {
+                        log::info!("network: validated (the internet is reachable)");
+                    }
+                    if !ready {
+                        VALIDATED.store(false, Ordering::Relaxed);
+                    }
+                    if up != online {
+                        online = up;
+                        ONLINE.store(up, Ordering::Relaxed);
+                        if up {
+                            let away = gone_since.take().map(|t| t.elapsed().as_secs_f32());
+                            match away {
+                                Some(secs) => log::info!("network: back online after {secs:.0} s ({})", if validated { "validated" } else { "not validated" }),
+                                None => log::info!("network: online ({})", if validated { "validated" } else { "not validated" }),
+                            }
+                        } else {
+                            gone_since = Some(Instant::now());
+                            log::warn!("network: offline");
+                        }
+                    }
+                }
+                Err(e) => {
+                    // A failed query is not a reason to tell every request the phone is
+                    // offline: the system may be between networks, or the query may be
+                    // wrong. Keep the last state and say it once.
+                    if !reported_error {
+                        reported_error = true;
+                        log::warn!("network: couldn't ask Android about the connection: {e:#}");
+                    }
+                }
+            }
+            std::thread::sleep(NETWORK_POLL);
+        }
+    });
+    if spawned.is_err() {
+        log::warn!("network: couldn't spawn the watcher thread");
+    }
+}
+
+/// The device's connection as `ConnectivityManager` sees it: `(online, validated)`. Online
+/// means any network the system knows about claims `NET_CAPABILITY_INTERNET`; validated
+/// means Android proved it reaches the internet, so a captive portal doesn't count (it
+/// reports not validated and a request through it fails on its own).
+///
+/// It asks for every network, not `getActiveNetwork`: that one is the default network *of
+/// the calling app*, and on this ROM it comes back empty when the app is backgrounded with
+/// the screen off even though the same UID can still reach the internet (task 06's wake
+/// lock and task 22's service keep playback going there). A device-wide answer is the one
+/// that matches what a request can actually do.
+fn network_state() -> Result<(bool, bool), jni::errors::Error> {
+    with_app(|env, app| {
+        let kind = env.new_string("connectivity")?;
+        let manager = env.call_method(app, jni::jni_str!("getSystemService"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[JValue::from(&kind)])?.l()?;
+        if manager.as_raw().is_null() {
+            return Ok((false, false));
+        }
+        let networks = env.call_method(&manager, jni::jni_str!("getAllNetworks"), jni::jni_sig!("()[Landroid/net/Network;"), &[])?.l()?;
+        if networks.as_raw().is_null() {
+            return Ok((false, false));
+        }
+        let networks = env.cast_local::<JObjectArray>(networks)?;
+        let (mut internet, mut validated) = (false, false);
+        for i in 0..networks.len(env)? {
+            let network = networks.get_element(env, i)?;
+            if network.as_raw().is_null() {
+                continue;
+            }
+            let caps = env.call_method(&manager, jni::jni_str!("getNetworkCapabilities"), jni::jni_sig!("(Landroid/net/Network;)Landroid/net/NetworkCapabilities;"), &[JValue::from(&network)])?.l()?;
+            if caps.as_raw().is_null() {
+                continue;
+            }
+            // NET_CAPABILITY_INTERNET = 12; NET_CAPABILITY_VALIDATED = 16.
+            if env.call_method(&caps, jni::jni_str!("hasCapability"), jni::jni_sig!("(I)Z"), &[JValue::Int(12)])?.z()? {
+                internet = true;
+                if env.call_method(&caps, jni::jni_str!("hasCapability"), jni::jni_sig!("(I)Z"), &[JValue::Int(16)])?.z()? {
+                    validated = true;
+                }
+            }
+        }
+        Ok((internet, validated))
+    })
+}
+
+/// The network backend, spawned once: the tokio runtime and API client every page, the
+/// stream resolver and the downloads use (02 §5). It is handed back with the channel its
+/// answers arrive on: the controller (task 11) owns both, drains them on the UI thread
+/// and keeps the runtime alive for the window's lifetime. No logging thread second-guesses
+/// the bridge any more.
+#[allow(private_interfaces)]
+pub fn start_backend(audio: &AudioHandle) -> Option<(Backend, Receiver<Resp>)> {
+    let (tx, rx) = unbounded();
+    // The wake hook is the desktop's (it keeps the machine from sleeping while a song
+    // plays); Android holds a wake lock instead (`platform::watch_awake`).
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+    match Backend::new(data_dir().to_path_buf(), tx, audio.clone(), wake) {
+        Ok(backend) => {
+            log::info!("backend: network runtime ready, waiting for requests");
+            Some((backend, rx))
+        }
+        Err(e) => {
+            log::error!("backend: couldn't start the network runtime: {e:#}");
+            None
+        }
+    }
+}
+
+/// Debug builds only, the same marker idea as tasks 04-05: `adb shell run-as io.bestrs
+/// touch files/network-self-check` makes the next launch ask for Home through the real
+/// request path, so loss, waiting and recovery are visible in `logcat -s bestrs` while
+/// there is still no page to load. The marker is removed first, so only that launch asks.
+#[cfg(debug_assertions)]
+pub fn network_self_check(backend: &Backend) {
+    let marker = data_dir().join("network-self-check");
+    if marker.exists() {
+        let _ = std::fs::remove_file(&marker);
+        backend.network_self_check();
+    }
+}
+
+/// The UI configuration the tokens need (task 08): whether the system is in night mode
+/// and the user's text scale, read once over JNI at startup like the folders (02 §5).
+/// No JNI per frame and no read per theme switch (02 §4): the mode is the one the
+/// system had at launch, and a later change applies from the next start, as on the
+/// desktop. A failed read is logged, not fatal: the app starts light, at scale 1.
+pub fn ui_configuration() -> (bool, f32) {
+    let read = with_app(|env, app| {
+        let resources = env
+            .call_method(app, jni::jni_str!("getResources"), jni::jni_sig!("()Landroid/content/res/Resources;"), &[])?
+            .l()?;
+        let config = env
+            .call_method(&resources, jni::jni_str!("getConfiguration"), jni::jni_sig!("()Landroid/content/res/Configuration;"), &[])?
+            .l()?;
+        let ui_mode = env.get_field(&config, jni::jni_str!("uiMode"), jni::jni_sig!("I"))?.i()?;
+        let font_scale = env.get_field(&config, jni::jni_str!("fontScale"), jni::jni_sig!("F"))?.f()?;
+        Ok((ui_mode, font_scale))
+    });
+    match read {
+        Ok((ui_mode, font_scale)) => {
+            // UI_MODE_NIGHT_MASK is 0x30 and UI_MODE_NIGHT_YES is 0x20
+            // (android.content.res.Configuration).
+            let dark = ui_mode & 0x30 == 0x20;
+            log::info!("platform: night mode {}, fontScale {font_scale}", if dark { "yes" } else { "no" });
+            (dark, if font_scale > 0.0 { font_scale } else { 1.0 })
+        }
+        Err(e) => {
+            log::error!("platform: reading the UI configuration over JNI failed: {e:#}");
+            (false, 1.0)
+        }
+    }
+}

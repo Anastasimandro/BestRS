@@ -3,9 +3,24 @@
 //! the helpers playback runs on, and logs stay.
 
 use std::path::Path;
+#[cfg(target_os = "android")]
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+/// Folders under the cache root that are only a cache. On Android the root is
+/// cacheDir (02 §8): the system may empty it, and everything under it is fetched
+/// again when needed. The updates, webview-lyrics and rustypipe folders are desktop
+/// things that never exist there.
+#[cfg(target_os = "android")]
+const DIRS: &[&str] = &[
+    // Covers and thumbnails, kept so the next launch shows them at once.
+    "thumbs",
+    // Romanized and translated lyrics.
+    "translations",
+];
+
 /// Folders in the data folder that are only a cache.
+#[cfg(not(target_os = "android"))]
 const DIRS: &[&str] = &[
     // Covers and thumbnails, kept so the next launch shows them at once.
     "thumbs",
@@ -22,15 +37,32 @@ const DIRS: &[&str] = &[
 /// The folder of downloaded updates, left alone while one downloads or waits to install.
 const UPDATES: &str = "updates";
 
+/// Where the cache is rooted: the data folder on the desktop; on Android cacheDir,
+/// which the system may empty at any time (02 §8). The callers all hold data_dir
+/// because the desktop has only that one root.
+#[cfg(target_os = "android")]
+fn root(data_dir: &Path) -> PathBuf {
+    let _ = data_dir;
+    crate::android::platform::cache_dir().to_path_buf()
+}
+
+/// Where the cache is rooted: the data folder, where every cache folder lives.
+#[cfg(not(target_os = "android"))]
+fn root(data_dir: &Path) -> &Path {
+    data_dir
+}
+
 /// Bytes the cache takes up.
 pub fn size(data_dir: &Path) -> u64 {
-    DIRS.iter().map(|d| dir_size(&data_dir.join(d))).sum()
+    let root = root(data_dir);
+    DIRS.iter().map(|d| dir_size(&root.join(d))).sum()
 }
 
 /// Delete the cache, keeping downloaded updates when `keep_updates`. Files in use (the
 /// lyrics check's window, if it's open) are skipped. Returns the bytes freed.
 pub fn clear(data_dir: &Path, keep_updates: bool) -> u64 {
-    DIRS.iter().filter(|d| !(keep_updates && **d == UPDATES)).map(|d| clear_dir(&data_dir.join(d))).sum()
+    let root = root(data_dir);
+    DIRS.iter().filter(|d| !(keep_updates && **d == UPDATES)).map(|d| clear_dir(&root.join(d))).sum()
 }
 
 fn dir_size(dir: &Path) -> u64 {

@@ -1,0 +1,237 @@
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+
+// The shell's navigation state (task 09). Rust owns the truth (02 §2): it writes the
+// in-properties after each mutation and handles the callbacks; nothing in Slint writes
+// back except through the callbacks. The strings are in-properties too, because .slint
+// cannot call tr! — they arrive from the shared library once at startup.
+export global Nav {
+    // Which tab is on screen (0 home, 1 explore, 2 search, 3 library — src/android/
+    // controller.rs's TAB_COUNT order).
+    in property <int> current-tab: 0;
+    // How many pages sit on the stack above the tab's root.
+    in property <int> stack-depth: 0;
+    // The topmost page's title.
+    in property <string> top-title;
+    // Which kind of page is on top: 0 is the placeholder detail, 1 is task 10's
+    // debug-only component gallery (src/android/controller.rs's top_kind).
+    in property <int> top-kind: 0;
+    // The tab labels and the placeholder pages' strings, from tr! in Rust.
+    in property <string> home-label;
+    in property <string> explore-label;
+    in property <string> search-label;
+    in property <string> library-label;
+    in property <string> open-page-label;
+    in property <string> close-page-label;
+    // "Stack level { $depth }", filled per page by Rust.
+    in property <string> depth-label;
+    in property <string> mini-player-label;
+    // The mini player's and the debug gallery's labels (task 10). Release builds never
+    // show the gallery button, but the strings are harmless and shared.
+    in property <string> play-label;
+    in property <string> pause-label;
+    in property <string> next-label;
+    in property <string> components-label;
+
+    callback tab-clicked(int);
+    callback push-page();
+    callback pop();
+}
+
+// The tab bar lives in components/tab-bar.slint from task 10 on: one implementation for
+// the shell and the component gallery. `TabButton` and its icons moved with it.
+
+// A stand-in for the pressed-states-and-ripples button of task 10, so the placeholder
+// pages have something honest to tap: a pill drawn from the tokens, 48 dp tall.
+export component PlaceholderButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> accent: false;
+    callback clicked();
+    height: 48px;
+    border-radius: Palette.radius-l;
+    background: root.accent ? Palette.accent : Palette.surface;
+    border-width: root.accent ? 0px : 1px;
+    border-color: Palette.separator;
+    accessible-role: button;
+    accessible-label: root.label;
+
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.label;
+        color: root.accent ? Palette.background : Palette.text-primary;
+        font-size: Typography.body;
+        font-weight: Typography.body-weight;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    animate background { duration: 150ms; }
+}
+
+// A tab's root while the real pages don't exist (tasks 12-17): the tab's name as a
+// large title (07 §1) and one button that grows the stack. Home also carries the
+// probes of tasks 05 and 08 — the share-log button and the theme switcher — until
+// Settings exists (task 17); the strings and callbacks come from Rust, and the shell
+// turns them on for Home only, in debug builds only.
+export component TabRootPlaceholder inherits Rectangle {
+    in property <length> safe-top: 0px;
+    in property <string> title;
+    in property <string> open-label;
+    in property <bool> debug-controls: false;
+    in property <string> share-log-label;
+    in property <string> theme-next-label;
+    in property <string> theme-name-label;
+    in property <string> mode-name-label;
+    callback share-log();
+    callback theme-next();
+    callback mode-toggle();
+    callback open-gallery();
+
+    VerticalLayout {
+        padding-top: root.safe-top + Palette.spacing-unit * 6;
+        padding-left: Palette.spacing-unit * 6;
+        padding-right: Palette.spacing-unit * 6;
+        spacing: Palette.spacing-unit * 6;
+
+        Text {
+            text: root.title;
+            color: Palette.text-primary;
+            font-size: Typography.large-title;
+            font-weight: Typography.large-title-weight;
+        }
+
+        PlaceholderButton {
+            width: 220px;
+            label: root.open-label;
+            clicked => {
+                Nav.push-page();
+            }
+        }
+
+        if root.debug-controls: VerticalLayout {
+            spacing: Palette.spacing-unit * 2;
+
+            // What the tokens are right now, so the switcher's effect is legible on
+            // one screen: the preset's name in secondary, the mode under it.
+            Text {
+                text: root.theme-name-label;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+            }
+
+            Text {
+                text: root.mode-name-label;
+                color: Palette.text-tertiary;
+                font-size: Typography.caption;
+                font-weight: Typography.caption-weight;
+            }
+
+            PlaceholderButton {
+                width: 220px;
+                label: root.share-log-label;
+                clicked => {
+                    root.share-log();
+                }
+            }
+
+            // Task 10's proof: the on-device gallery of every component in its five
+            // states. Debug builds only, like the probes above; release never reaches it.
+            PlaceholderButton {
+                width: 220px;
+                label: Nav.components-label;
+                clicked => {
+                    root.open-gallery();
+                }
+            }
+
+            // The switcher (07 §7.3's proof while there is no Settings screen yet):
+            // one button cycles the preset list, the other flips the mode.
+            HorizontalLayout {
+                spacing: Palette.spacing-unit * 3;
+
+                PlaceholderButton {
+                    width: 140px;
+                    label: root.theme-next-label;
+                    clicked => {
+                        root.theme-next();
+                    }
+                }
+
+                PlaceholderButton {
+                    width: 140px;
+                    label: root.mode-name-label;
+                    clicked => {
+                        root.mode-toggle();
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+    }
+}
+
+// The placeholder page a push lays over the tab root: its title, the level it sits at,
+// one button to go deeper and one to close (07 §10: no gesture is the only way, so
+// Back always has a visible twin).
+export component PushedPagePlaceholder inherits Rectangle {
+    in property <length> safe-top: 0px;
+    in property <string> title;
+    in property <string> depth-label;
+    in property <string> open-label;
+    in property <string> close-label;
+    background: Palette.background;
+
+    VerticalLayout {
+        padding-top: root.safe-top + Palette.spacing-unit * 6;
+        padding-left: Palette.spacing-unit * 6;
+        padding-right: Palette.spacing-unit * 6;
+        spacing: Palette.spacing-unit * 4;
+
+        Text {
+            text: root.title;
+            color: Palette.text-primary;
+            font-size: Typography.large-title;
+            font-weight: Typography.large-title-weight;
+        }
+
+        Text {
+            text: root.depth-label;
+            color: Palette.text-secondary;
+            font-size: Typography.subhead;
+            font-weight: Typography.subhead-weight;
+        }
+
+        PlaceholderButton {
+            width: 220px;
+            label: root.open-label;
+            clicked => {
+                Nav.push-page();
+            }
+        }
+
+        PlaceholderButton {
+            width: 220px;
+            label: root.close-label;
+            accent: true;
+            clicked => {
+                Nav.pop();
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+    }
+}

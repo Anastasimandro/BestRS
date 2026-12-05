@@ -1,0 +1,109 @@
+name: Android
+
+# Task 00's toolchain gate: one workflow that turns the Rust cdylib into a debug APK.
+# The desktop jobs in tests.yml and release.yml are deliberately untouched.
+on:
+  pull_request:
+    paths: ["src/**", "android/**", "ui/android/**", "assets/**", "locales/**",
+            "Cargo.toml", "Cargo.lock", "build.rs", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Bumped with the NDK below: a restored target/ would make cargo consider
+          # the cdylib up to date and skip the relink that this change is about.
+          key: android-ndk30
+
+      - uses: android-actions/setup-android@v3
+        with:
+          # The obsolete "tools" package is gone from the SDK repository and makes the
+          # action fail before any of our steps run. platform-tools is all it needs here.
+          packages: "platform-tools"
+
+      - name: NDK and SDK
+        run: |
+          # r30, not r28: skia-bindings uses the prebuilt Skia archives from
+          # rust-skia, which are compiled against libc++ 21 and therefore reference
+          # std::__ndk1::__hash_memory. NDK r28's c++_static does not define that
+          # symbol, so the link succeeds with it dangling and the device fails on
+          # dlopen with UnsatisfiedLinkError. r30 ships the matching libc++.
+          sdkmanager "ndk;30.0.16248370" "platforms;android-36" "build-tools;36.1.0"
+          echo "ANDROID_NDK=$ANDROID_SDK_ROOT/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/30.0.16248370" >> "$GITHUB_ENV"
+
+      - name: Ninja for Skia
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # The desktop clippy/tests below compile the Linux desktop modules (tray, audio,
+      # webviews), which want the same system libraries tests.yml installs.
+      - name: Install libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev
+
+      # No `cargo fmt --check`: the repo predates rustfmt (no rustfmt.toml; the desktop's
+      # own workflow runs clippy and tests only), and adopting rustfmt now would rewrite
+      # every file. Revisit if the style is ever brought over wholesale.
+      - name: Desktop clippy and tests
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: Android check
+        # ring's build script compiles its C for the target with cc-rs, which looks up
+        # the NDK's API-level clang wrapper by these variables; minSdk is 26.
+        env:
+          CC_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
+          AR_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+        run: cargo check --target aarch64-linux-android --lib
+
+      - name: Rust -> jniLibs
+        working-directory: android
+        run: |
+          # cargo-ndk exports ANDROID_PLATFORM=26 so the Rust library links for
+          # minSdk 26, but Slint's Java helper needs the compileSdk jar to
+          # resolve the post-26 APIs it guards with SDK_INT checks.
+          export ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
+          cargo ndk --platform 26 -t arm64-v8a -t x86_64 -o app/src/main/jniLibs build --lib --locked
+
+      - name: Debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk bestrs-android-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bestrs-android-debug
+          path: bestrs-android-debug.apk
+          if-no-files-found: error

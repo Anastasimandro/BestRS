@@ -1,0 +1,234 @@
+// Shared primitives for the component library (task 10): the token-drawn glyphs, the
+// two buttons every component uses, and the small mark that says "loading" or "error".
+// Everything here reads Palette; there is no colour literal in this file (07 §7.4).
+
+import { Palette } from "../palette.slint";
+import { ComponentState } from "types.slint";
+
+// A 24 × 24 glyph drawn from Rectangles and Paths, so the app ships no icon font and no
+// bitmap set. Decorative: the button around it carries the accessible label.
+export component Glyph inherits Rectangle {
+    in property <int> kind: 0;
+    in property <color> tint: Palette.text-primary;
+    width: 24px;
+    height: 24px;
+    accessible-role: none;
+
+    // 0 play, 1 pause, 2 next, 3 more, 4 close, 5 chevron right,
+    // 6 home, 7 explore, 8 search, 9 library.
+    if root.kind == 0: Path {
+        commands: "M 7 4 L 20 12 L 7 20 Z";
+        fill: root.tint;
+        width: 24px;
+        height: 24px;
+    }
+    if root.kind == 1: Rectangle {
+        x: 6px; y: 4px;
+        width: 4px; height: 16px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    if root.kind == 1: Rectangle {
+        x: 14px; y: 4px;
+        width: 4px; height: 16px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    if root.kind == 2: Path {
+        commands: "M 5 4 L 15 12 L 5 20 Z";
+        fill: root.tint;
+        width: 24px;
+        height: 24px;
+    }
+    if root.kind == 2: Rectangle {
+        x: 16px; y: 4px;
+        width: 3px; height: 16px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    if root.kind == 3: Rectangle {
+        x: 3px; y: 10px;
+        width: 4px; height: 4px;
+        border-radius: 2px;
+        background: root.tint;
+    }
+    if root.kind == 3: Rectangle {
+        x: 10px; y: 10px;
+        width: 4px; height: 4px;
+        border-radius: 2px;
+        background: root.tint;
+    }
+    if root.kind == 3: Rectangle {
+        x: 17px; y: 10px;
+        width: 4px; height: 4px;
+        border-radius: 2px;
+        background: root.tint;
+    }
+    if root.kind == 4: Rectangle {
+        x: 11px; y: 4px;
+        width: 2px; height: 16px;
+        border-radius: 1px;
+        background: root.tint;
+        transform-rotation: 45deg;
+    }
+    if root.kind == 4: Rectangle {
+        x: 11px; y: 4px;
+        width: 2px; height: 16px;
+        border-radius: 1px;
+        background: root.tint;
+        transform-rotation: -45deg;
+    }
+    if root.kind == 5: Path {
+        commands: "M 9 4 L 17 12 L 9 20";
+        stroke: root.tint;
+        stroke-width: 2px;
+        width: 24px;
+        height: 24px;
+    }
+    if root.kind == 6: Rectangle {
+        x: 2px; y: 5px;
+        width: 20px; height: 15px;
+        border-width: 2px;
+        border-color: root.tint;
+        border-radius: Palette.radius-s;
+    }
+    if root.kind == 7: Rectangle {
+        x: 2px; y: 2px;
+        width: 20px; height: 20px;
+        border-width: 2px;
+        border-color: root.tint;
+        border-radius: self.width / 2;
+    }
+    if root.kind == 8: Rectangle {
+        x: 3px; y: 3px;
+        width: 16px; height: 16px;
+        border-width: 2px;
+        border-color: root.tint;
+        border-radius: self.width / 2;
+    }
+    if root.kind == 8: Rectangle {
+        x: 16px; y: 16px;
+        width: 5px; height: 9px;
+        border-radius: self.width / 2;
+        background: root.tint;
+        transform-rotation: 45deg;
+    }
+    if root.kind == 9: Rectangle {
+        x: 3px; y: 5px;
+        width: 18px; height: 2px;
+        background: root.tint;
+    }
+    if root.kind == 9: Rectangle {
+        x: 3px; y: 11px;
+        width: 18px; height: 2px;
+        background: root.tint;
+    }
+    if root.kind == 9: Rectangle {
+        x: 3px; y: 17px;
+        width: 12px; height: 2px;
+        background: root.tint;
+    }
+}
+
+// A 48 dp square button with a glyph. 07 §10: the target is never smaller than this.
+export component IconButton inherits Rectangle {
+    in property <string> label;
+    in property <int> kind: 3;
+    in property <bool> enabled: true;
+    in property <bool> accent: false;
+    in property <bool> highlighted: false;
+    callback clicked();
+
+    width: 48px;
+    height: 48px;
+    border-radius: 24px;
+    background: root.accent
+        ? (root.highlighted ? Palette.accent-pressed : Palette.accent)
+        : (root.highlighted || touch.pressed ? Palette.separator : Palette.control-fill);
+    opacity: root.enabled ? 1.0 : 0.38;
+
+    Glyph {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        kind: root.kind;
+        tint: root.accent ? Palette.background : Palette.text-primary;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    animate background { duration: 120ms; }
+}
+
+// A pill-shaped text button with a 48 dp target. Its width follows the label, so
+// "See all" is as wide as its translation needs (10 §9: text is measured, not counted).
+export component TextButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> accent: false;
+    in property <bool> highlighted: false;
+    callback clicked();
+
+    width: content.preferred-width;
+    height: 48px;
+    border-radius: 24px;
+    background: root.accent
+        ? (touch.pressed ? Palette.accent-pressed : Palette.accent)
+        : (root.highlighted || touch.pressed ? Palette.control-fill : Palette.surface);
+    opacity: root.enabled ? 1.0 : 0.38;
+
+    content := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.accent ? Palette.background : Palette.text-primary;
+            font-size: 15px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    animate background { duration: 120ms; }
+}
+
+// The loading/error mark shared by the compact components: a dot that pulses while the
+// content is loading and stays accent-coloured when it failed. It does no work while
+// it is not visible, so a normal row carries no timer.
+export component StateMark inherits Rectangle {
+    in property <ComponentState> state: ComponentState.normal;
+    visible: root.state == ComponentState.loading || root.state == ComponentState.error;
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    background: root.state == ComponentState.error ? Palette.accent : Palette.text-secondary;
+    property <bool> pulse: false;
+    Timer {
+        interval: 700ms;
+        running: root.state == ComponentState.loading;
+        triggered => {
+            root.pulse = !root.pulse;
+        }
+    }
+    opacity: root.state == ComponentState.loading ? (root.pulse ? 0.3 : 1.0) : 1.0;
+    animate opacity { duration: 350ms; }
+}

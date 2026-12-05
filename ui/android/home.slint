@@ -1,0 +1,394 @@
+// Home and the shared track list (task 11). Rust owns the data (src/android/
+// controller.rs) and writes it into the `Home` global; this file only lays it out and
+// sends taps back as callbacks. Every visible string is an in-property filled through
+// tr! by the cdylib, and every colour is a Palette token (07 §7.4).
+//
+// The shelves are a Flickable: there are a handful of them, and a virtualised ListView
+// nested inside another scroller would fight it. The song rows are a ListView, which is
+// what makes the 5,000-row stress page scroll at the panel rate; its delegate is the
+// same TrackRow every list uses.
+
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+// ListView is Slint's virtualised list (it lives in std-widgets, unlike the built-in
+// Flickable). Only the mechanism is used; its look is the app's own TrackRow delegate.
+import { ListView } from "std-widgets.slint";
+import { ShelfItem, RowItem } from "components/types.slint";
+import { Chip } from "components/chip.slint";
+import { Shelf } from "components/shelf.slint";
+import { TrackRow } from "components/track-row.slint";
+import { TextButton } from "components/common.slint";
+
+// A titled Home section: a horizontal card shelf or a list of song rows.
+export struct HomeShelf {
+    title: string,
+    // 0 cards, 1 songs. Both arrays are present; only the matching one is used, so the
+    // page can bind without reconstructing the model in Slint.
+    kind: int,
+    cards: [ShelfItem],
+    rows: [RowItem],
+}
+
+export global Home {
+    in property <bool> loading: true;
+    // Task 12's pagination: whether YouTube Music has another page and whether one is
+    // on its way. Rust owns both; the page only asks when the finger reaches the end.
+    in property <bool> loading-more: false;
+    in property <bool> has-more: false;
+    in property <string> error;
+    in property <string> title-label;
+    in property <string> retry-label;
+    in property <string> see-all-label;
+    in property <string> menu-label;
+    in property <string> empty-label;
+    in property <string> stress-label;
+    in property <[string]> chips;
+    in property <int> selected-chip: -1;
+    in property <[HomeShelf]> shelves;
+    // The virtualised list page (task 11's stress probe now, the Library and album
+    // lists from tasks 15-16). Rust fills these only when it pushes the page.
+    in property <string> list-title;
+    in property <[RowItem]> list-rows;
+
+    callback chip-clicked(int);
+    callback retry();
+    callback shelf-item-clicked(int, int);
+    callback row-clicked(int);
+    callback open-stress();
+    // Task 12: pull-to-refresh restarts the feed; reaching the end asks for the next
+    // page. Both are answered by the controller (src/android/controller.rs).
+    callback refresh();
+    callback load-more();
+}
+
+export component HomePage inherits Rectangle {
+    in property <length> safe-top: 0px;
+    // Debug builds only: the probes of tasks 05, 08 and 10 still live on Home until
+    // Settings (task 17); release never sets the flag.
+    in property <bool> debug-controls: false;
+    in property <string> share-log-label;
+    in property <string> theme-next-label;
+    in property <string> theme-name-label;
+    in property <string> mode-name-label;
+    in property <string> components-label;
+    callback share-log();
+    callback theme-next();
+    callback mode-toggle();
+    callback open-gallery();
+
+    // Task 12's pull-to-refresh: the finger's pull while the feed is at the top. The
+    // content follows it and a token ring sits in the gap that opens; the Flickable
+    // itself cannot overscroll (Slint enables its bounce on iOS only), so the pull is
+    // observed by a TouchArea over the title strip. It has to be a TouchArea, not a
+    // SwipeGestureHandler: the handler only intercepts a move while the finger is
+    // still inside its geometry, so a coarse first move (or a pull started near the
+    // strip's edge) leaves it and cancels. A TouchArea grabs the press and keeps
+    // receiving moves outside its bounds. The strip is narrow because a full-page
+    // grabber would eat every scroll and tap meant for the feed; below it the
+    // Flickable keeps every gesture. `refreshing` is a refresh of an existing feed,
+    // not the first load (the skeleton already covers that), and keeps a small gap
+    // open while it runs.
+    property <length> pull: 0px;
+    property <bool> refreshing: Home.loading && Home.shelves.length > 0;
+    property <length> pull-offset: root.refreshing ? 56px : (root.pull > 0px ? min(root.pull, 96px) : 0px);
+    property <bool> pulse: false;
+
+    background: Palette.background;
+    accessible-role: none;
+
+    Timer {
+        // The ring's pulse while a refresh runs (07 §8: restrained motion).
+        interval: 600ms;
+        running: Home.loading;
+        triggered => {
+            root.pulse = !root.pulse;
+        }
+    }
+
+    Timer {
+        // Infinite scroll (task 12): when the feed is within 700 px of its end and the
+        // backend has another page, ask for it. It only runs while there might be more,
+        // and the in-flight guard lives in Rust (src/android/controller.rs).
+        interval: 250ms;
+        running: Home.has-more && !Home.loading-more && !Home.loading;
+        triggered => {
+            if (scroll.height > 0px
+                && scroll.content-height - scroll.height + scroll.content-y < 700px) {
+                Home.load-more();
+            }
+        }
+    }
+
+    scroll := Flickable {
+        y: root.pull-offset;
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: body.preferred-height;
+
+        body := VerticalLayout {
+            width: parent.width;
+            padding-top: root.safe-top + Palette.spacing-unit * 4;
+            padding-left: Palette.spacing-unit * 4;
+            padding-right: Palette.spacing-unit * 4;
+            padding-bottom: Palette.spacing-unit * 10;
+            spacing: Palette.spacing-unit * 5;
+
+            Text {
+                text: Home.title-label;
+                color: Palette.text-primary;
+                font-size: Typography.large-title;
+                font-weight: Typography.large-title-weight;
+            }
+
+            // The mood chips are their own horizontal scroller so a long row (every mood
+            // YouTube Music sends) stays reachable with a thumb.
+            if Home.chips.length > 0: Flickable {
+                width: parent.width;
+                height: 48px;
+                interactive: true;
+                content-width: chip-row.preferred-width;
+                content-height: self.height;
+
+                chip-row := HorizontalLayout {
+                    height: 48px;
+                    spacing: Palette.spacing-unit * 2;
+                    for chip[i] in Home.chips: Chip {
+                        label: chip;
+                        selected: i == Home.selected-chip;
+                        clicked => {
+                            Home.chip-clicked(i);
+                        }
+                    }
+                }
+            }
+
+            // Loading: the shape of the content, not a spinner (07 §9).
+            if Home.loading && Home.shelves.length == 0: VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                for i in 5: Rectangle {
+                    height: Math.mod(i, 2) == 0 ? 28px : 140px;
+                    border-radius: Palette.radius-m;
+                    background: Palette.control-fill;
+                }
+            }
+
+            // The first load failed: say why and offer a retry, never a blank screen.
+            if Home.error != "" && Home.shelves.length == 0: VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                Text {
+                    text: Home.error;
+                    color: Palette.text-secondary;
+                    font-size: Typography.subhead;
+                    font-weight: Typography.subhead-weight;
+                    wrap: word-wrap;
+                }
+                TextButton {
+                    label: Home.retry-label;
+                    accent: true;
+                    clicked => {
+                        Home.retry();
+                    }
+                }
+            }
+
+            if !Home.loading && Home.error == "" && Home.shelves.length == 0: Text {
+                text: Home.empty-label;
+                color: Palette.text-secondary;
+                font-size: Typography.subhead;
+                wrap: word-wrap;
+            }
+
+            for shelf[i] in Home.shelves: VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+
+                if shelf.kind == 0: Shelf {
+                    title: shelf.title;
+                    see-all-label: Home.see-all-label;
+                    error-label: Home.empty-label;
+                    items: shelf.cards;
+                    item-clicked(idx) => {
+                        Home.shelf-item-clicked(i, idx);
+                    }
+                }
+
+                if shelf.kind == 1: VerticalLayout {
+                    spacing: 0px;
+                    Text {
+                        text: shelf.title;
+                        color: Palette.text-primary;
+                        font-size: Typography.section-header;
+                        font-weight: Typography.section-header-weight;
+                    }
+                    for row[j] in shelf.rows: TrackRow {
+                        title: row.title;
+                        artist: row.artist;
+                        duration: row.duration;
+                        artwork: row.artwork;
+                        menu-label: Home.menu-label;
+                        clicked => {
+                            Home.row-clicked(j);
+                        }
+                    }
+                }
+            }
+
+            // The next page is on its way: a footer in the shape the shelves will take
+            // (07 §9's skeleton), so the end of the feed does not look final.
+            if Home.loading-more: Rectangle {
+                height: 28px;
+                border-radius: Palette.radius-m;
+                background: Palette.control-fill;
+            }
+
+            // The probes of the earlier tasks, kept reachable on Home until Settings.
+            if root.debug-controls: VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+
+                Text {
+                    text: root.theme-name-label;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                }
+                Text {
+                    text: root.mode-name-label;
+                    color: Palette.text-tertiary;
+                    font-size: Typography.caption;
+                    font-weight: Typography.caption-weight;
+                }
+
+                TextButton {
+                    label: root.share-log-label;
+                    clicked => {
+                        root.share-log();
+                    }
+                }
+                TextButton {
+                    label: root.components-label;
+                    clicked => {
+                        root.open-gallery();
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Palette.spacing-unit * 3;
+                    TextButton {
+                        label: root.theme-next-label;
+                        clicked => {
+                            root.theme-next();
+                        }
+                    }
+                    TextButton {
+                        label: root.mode-name-label;
+                        clicked => {
+                            root.mode-toggle();
+                        }
+                    }
+                }
+
+                // Task 11's on-device proof: 5,000 rows through the virtualised list.
+                TextButton {
+                    label: Home.stress-label;
+                    clicked => {
+                        Home.open-stress();
+                    }
+                }
+            }
+        }
+    }
+
+    // The refresh ring: it sits in the gap the pull opens and pulses while the feed
+    // reloads. Decorative, so it carries no accessible role; the gesture's visible twin
+    // for TalkBack is task 28's concern.
+    Rectangle {
+        width: 28px;
+        height: 28px;
+        x: (root.width - self.width) / 2;
+        y: root.safe-top + 4px + root.pull-offset / 2 - 14px;
+        border-radius: 14px;
+        border-width: 3px;
+        border-color: Palette.accent;
+        opacity: (root.refreshing || root.pull > 0px) ? (Home.loading && root.pulse ? 0.35 : 1.0) : 0.0;
+        animate opacity { duration: 150ms; }
+    }
+
+    // The pull (task 12): a strip over the "Home" title. The TouchArea grabs the press
+    // and follows the finger even after it leaves the strip; only while the feed is at
+    // the top, so the Flickable keeps every gesture when the feed is scrolled. A
+    // released pull past 72 px refreshes the feed.
+    //
+    // x and y are explicit: with no origin of its own the strip's hit area did not
+    // cover the title on device (the filter never ran, so no pull), even though it
+    // laid out at the top; pinning it to the page's corner is what makes it receive
+    // the press.
+    puller := TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.safe-top + 72px;
+        enabled: !Home.loading && scroll.content-y >= -1px;
+        moved => {
+            root.pull = max(0px, self.mouse-y - self.pressed-y);
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up) {
+                // The release position is fresher than the last `moved` callback, so
+                // decide on it (a pull can end on a move the page never saw as such).
+                if (self.mouse-y - self.pressed-y > 72px) {
+                    Home.refresh();
+                }
+                root.pull = 0px;
+            }
+            if (event.kind == PointerEventKind.cancel) {
+                root.pull = 0px;
+            }
+        }
+    }
+}
+
+// The shared virtualised list. A ListView creates delegates only for the rows near the
+// viewport, so 5,000 rows cost the memory of a screenful and scroll at the panel rate.
+// The delegate is the same TrackRow the shelves use, artwork included.
+export component TrackListPage inherits Rectangle {
+    in property <length> safe-top: 0px;
+    in property <string> title;
+    in property <string> menu-label;
+    background: Palette.background;
+    accessible-role: none;
+
+    VerticalLayout {
+        padding-top: root.safe-top + Palette.spacing-unit * 4;
+        padding-left: Palette.spacing-unit * 4;
+        padding-right: Palette.spacing-unit * 4;
+        spacing: Palette.spacing-unit * 2;
+
+        Text {
+            text: root.title;
+            color: Palette.text-primary;
+            font-size: Typography.large-title;
+            font-weight: Typography.large-title-weight;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0;
+
+            ListView {
+                width: parent.width;
+                height: parent.height;
+                for row[i] in Home.list-rows: TrackRow {
+                    // A ListView delegate is not stretched to the list width by itself.
+                    width: parent.width;
+                    title: row.title;
+                    artist: row.artist;
+                    duration: row.duration;
+                    artwork: row.artwork;
+                    menu-label: root.menu-label;
+                    clicked => {
+                        Home.row-clicked(i);
+                    }
+                }
+            }
+        }
+    }
+}

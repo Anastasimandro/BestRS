@@ -1,0 +1,37 @@
+fn main() {
+    let manifest_dir =
+        std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let main_slint = manifest_dir.join("../ui/android/main.slint");
+    let palette_slint = manifest_dir.join("../ui/android/palette.slint");
+    // The shell's structure (task 09): the shell itself and the navigation primitives
+    // it and the pages share.
+    let shell_slint = manifest_dir.join("../ui/android/shell.slint");
+    let nav_slint = manifest_dir.join("../ui/android/nav.slint");
+    // Home and the shared virtualised list (task 11).
+    let home_slint = manifest_dir.join("../ui/android/home.slint");
+    // Explore, its mood groups and the mood page (task 13).
+    let explore_slint = manifest_dir.join("../ui/android/explore.slint");
+    let components_dir = manifest_dir.join("../ui/android/components");
+    let theme_dir = manifest_dir.join("../ui/android/theme");
+    let fonts_dir = manifest_dir.join("../assets/fonts");
+
+    println!("cargo:rerun-if-changed={}", main_slint.display());
+    println!("cargo:rerun-if-changed={}", palette_slint.display());
+    println!("cargo:rerun-if-changed={}", shell_slint.display());
+    println!("cargo:rerun-if-changed={}", nav_slint.display());
+    println!("cargo:rerun-if-changed={}", home_slint.display());
+    println!("cargo:rerun-if-changed={}", explore_slint.display());
+    // The component library (task 10): every file under ui/android/components.
+    println!("cargo:rerun-if-changed={}", components_dir.display());
+    // The typography global and the Inter cuts it embed (task 08).
+    println!("cargo:rerun-if-changed={}", theme_dir.display());
+    println!("cargo:rerun-if-changed={}", fonts_dir.display());
+
+    // 16 KB page sizes are required by Android 15+ and by Google Play. The NDK r27
+    // still defaults to 4 KB, so ask the linker explicitly.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
+    }
+
+    slint_build::compile(&main_slint).expect("failed to compile ui/android/main.slint");
+}

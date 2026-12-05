@@ -1,0 +1,705 @@
+//! Android entry point for BestRS.
+//!
+//! This crate holds only the Android-specific shell: `android_main` and, from here on,
+//! the JNI exports of the contract in 02 §4 as their tasks land. The product logic
+//! lives in the shared `ytm_rs` library, which this crate links (task 03 wired the
+//! platform paths through it). The screen is still the task 00 smoke one, with task 05's
+//! share-log button on it.
+#![cfg(target_os = "android")]
+
+slint::include_modules!();
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use slint::{ModelRc, SharedString, VecModel};
+
+#[unsafe(no_mangle)]
+fn android_main(app: slint::android::AndroidApp) {
+    // Logs first, so that everything below reaches logcat under the `bestrs` tag
+    // (`adb logcat -s bestrs`) and, once the folders are known, the file in filesDir/logs
+    // (02 §8, §11). The file can only be opened after the folders are read, so the logger
+    // comes in two steps; the folder lines themselves are logcat-only.
+    ytm_rs::android::diagnostics::init();
+
+    // android-activity initializes ndk-context with the JavaVM and the Application
+    // context before it calls android_main. Calling
+    // `ndk_context::initialize_android_context` here would assert because it is already
+    // set; cpal/AAudio and the JNI helpers can use it from this point on.
+
+    // The app's folders, before anything can want a path (02 §5). A failure here is
+    // logged, not fatal: the app stays up and each write that needs a folder fails
+    // where it happens, with the reason in the log.
+    ytm_rs::android::platform::init();
+
+    // Now that filesDir is known: the rotating log file, the panic hook, and the line
+    // that says which file this run writes to.
+    ytm_rs::android::diagnostics::attach_file();
+
+    // Task 06: the audio engine. Spawned before the Slint loop, so the device is open by
+    // the time anything can ask to play and an engine error is already in the log. Debug
+    // builds then play a synthesized tone through the real engine path (device open,
+    // volume, pause/resume, position) — the on-device proof for this task while the
+    // stream resolver that plays real songs is still task 18.
+    let _audio = ytm_rs::android::platform::start_audio();
+    #[cfg(debug_assertions)]
+    ytm_rs::android::platform::audio_self_check(_audio);
+
+    // Task 07: the network. The proxy setting is settled first (always direct on Android:
+    // there is no proxy screen, and the system one doesn't reach rustls), then the
+    // watcher that says whether the phone is online, then the runtime every request runs
+    // on.
+    ytm_rs::android::platform::start_network();
+    // Task 11: the bridge. The backend hands its answers to the controller, which drains
+    // them on the UI thread (02 §3); the image pipeline shares the same runtime. The
+    // controller keeps the last backend handle, so the runtime lives as long as the
+    // window does.
+    let (controller, images) = match ytm_rs::android::platform::start_backend(_audio) {
+        Some((backend, responses)) => {
+            // Only when `adb shell run-as io.bestrs touch files/network-self-check` asked:
+            // one Home request through the real wait-and-retry path, from start to end
+            // (`adb logcat -s bestrs`). Debug builds only, never in release.
+            #[cfg(debug_assertions)]
+            ytm_rs::android::platform::network_self_check(&backend);
+            let images = Rc::new(ytm_rs::android::images::ImagePipeline::new(&backend));
+            let controller =
+                Rc::new(ytm_rs::android::controller::Controller::new(backend, responses));
+            (Some(controller), Some(images))
+        }
+        None => (None, None),
+    };
+
+    // Task 04's on-device proof, until login (task 23) gives the vault a real user:
+    // plants, reads back, then deletes a probe secret, so `adb logcat -s bestrs` and
+    // `run-as io.bestrs ls -l no_backup/session` show the file-backed session working.
+    // Compiled into debug builds only; release never carries it.
+    #[cfg(debug_assertions)]
+    ytm_rs::android::platform::vault_self_check();
+
+    // Task 05's proof that a panic leaves a file behind: only when the marker exists, so
+    // a normal launch is never killed. Debug builds only (see the function).
+    #[cfg(debug_assertions)]
+    ytm_rs::android::diagnostics::debug_panic_check();
+
+    if let Err(error) = slint::android::init(app) {
+        log::error!("Slint Android backend failed: {error}");
+        return;
+    }
+
+    let window = match MainWindow::new() {
+        Ok(window) => window,
+        Err(error) => {
+            log::error!("could not create the Slint window: {error}");
+            return;
+        }
+    };
+    // The button's text is the app's own string, so it comes from tr! in the shared
+    // library rather than from a literal here (CONTRIBUTING: text goes through locales).
+    window.set_share_log_label(ytm_rs::android::diagnostics::share_label().into());
+    window.on_share_log(ytm_rs::android::diagnostics::share_log);
+
+    // Task 08: the tokens. The system's night mode and text scale are read once over
+    // JNI (02 §4, like the folders), the catalogue is the 30 presets of
+    // assets/themes/presets embedded in the shared library, and Apple Music is what the
+    // app starts on (07 §2.2). From the first frame the screen is fully themed; a
+    // switch runs through apply_theme below.
+    let (system_dark, font_scale) = ytm_rs::android::platform::ui_configuration();
+    let presets = ytm_rs::android::theme::presets();
+    let start = presets.iter().position(|p| p.id == ytm_rs::android::theme::DEFAULT_ID).unwrap_or(0);
+    apply_theme(&window, &presets[start], system_dark);
+    window.global::<Typography>().set_font_scale(font_scale);
+
+    // Task 09: the shell's navigation. The state lives in the controller (02 §2) and
+    // these bindings only move it across: a callback mutates the controller and then
+    // writes what changed into the Nav global, which the .slint side only reads. The
+    // Navigator stays alive because every callback holds a clone.
+    let nav = std::rc::Rc::new(ytm_rs::android::controller::Navigator::new());
+    {
+        // The strings the shell shows, from tr! in the shared library: the tab labels,
+        // and the placeholder pages' three fixed strings. The depth line is per page
+        // and set with the state below.
+        let labels = ytm_rs::android::controller::tab_labels();
+        let (open, close, _depth, mini) = ytm_rs::android::controller::page_labels(0);
+        let shell_labels = ytm_rs::android::components::shell_labels();
+        let shell = window.global::<Nav>();
+        shell.set_home_label(labels[0].into());
+        shell.set_explore_label(labels[1].into());
+        shell.set_search_label(labels[2].into());
+        shell.set_library_label(labels[3].into());
+        shell.set_open_page_label(open.into());
+        shell.set_close_page_label(close.into());
+        shell.set_mini_player_label(mini.into());
+        // Task 10: the mini player's controls and the debug gallery's entry.
+        shell.set_play_label(shell_labels.play.into());
+        shell.set_pause_label(shell_labels.pause.into());
+        shell.set_next_label(shell_labels.next.into());
+        shell.set_components_label(shell_labels.open_components.into());
+    }
+    // Task 10's gallery strings. They are read once, before the window runs; the
+    // page itself is only pushed by the debug probe below (release never reaches it).
+    apply_gallery(&window);
+
+    // Task 11's Home strings. The feed's own titles come from YouTube Music; these are
+    // the app's words for the retry, the empty state and the debug stress probe.
+    {
+        let labels = ytm_rs::android::controller::home_labels();
+        let home = window.global::<Home>();
+        home.set_title_label(labels.title.into());
+        home.set_retry_label(labels.retry.into());
+        home.set_see_all_label(labels.see_all.into());
+        home.set_menu_label(labels.menu.into());
+        home.set_empty_label(labels.empty.into());
+        home.set_stress_label(labels.stress.into());
+    }
+    // Task 13's Explore strings. The mood and group names arrive from the catalogue
+    // through `browse_label`; these are the app's own words for the sections and states.
+    {
+        let labels = ytm_rs::android::controller::explore_labels();
+        let explore = window.global::<Explore>();
+        explore.set_title_label(labels.title.into());
+        explore.set_retry_label(labels.retry.into());
+        explore.set_empty_label(labels.empty.into());
+        explore.set_new_releases_title(labels.new_releases.into());
+        explore.set_top_title(labels.top.into());
+        explore.set_charts_title(labels.charts.into());
+        explore.set_menu_label(labels.menu.into());
+    }
+    {
+        let nav = nav.clone();
+        let weak = window.as_weak();
+        let controller = controller.clone();
+        let images = images.clone();
+        window.global::<Nav>().on_tab_clicked(move |tab| {
+            nav.select_tab(tab as usize);
+            // Task 13: Explore asks the backend the first time its tab is shown; a later
+            // visit keeps what was loaded.
+            if tab == 1
+                && let Some(controller) = controller.as_ref()
+            {
+                controller.ensure_explore();
+            }
+            if let Some(window) = weak.upgrade() {
+                publish_nav(&nav, &window.global::<Nav>());
+                if let (Some(controller), Some(images)) = (controller.as_ref(), images.as_ref()) {
+                    publish_explore(&window, controller, images);
+                }
+            }
+        });
+    }
+    {
+        let nav = nav.clone();
+        let weak = window.as_weak();
+        window.global::<Nav>().on_push_page(move || {
+            nav.push_detail();
+            if let Some(window) = weak.upgrade() {
+                publish_nav(&nav, &window.global::<Nav>());
+            }
+        });
+    }
+    {
+        let nav = nav.clone();
+        let weak = window.as_weak();
+        window.global::<Nav>().on_pop(move || {
+            // False at the tab root, where the shell rejected Back instead; nothing to
+            // write then.
+            if nav.pop() {
+                if let Some(window) = weak.upgrade() {
+                    publish_nav(&nav, &window.global::<Nav>());
+                }
+            }
+        });
+    }
+    // Task 10's debug gallery is a page of its own, so Back closes it through the
+    // normal `pop` above. The button that opens it only exists in debug builds.
+    #[cfg(debug_assertions)]
+    {
+        let nav = nav.clone();
+        let weak = window.as_weak();
+        window.on_open_gallery(move || {
+            nav.push_gallery();
+            if let Some(window) = weak.upgrade() {
+                publish_nav(&nav, &window.global::<Nav>());
+            }
+        });
+    }
+
+    // Task 11: Home's callbacks and its first paint. `publish_home` reads the controller's
+    // view and asks the image pipeline for whatever artwork is missing; the frame timer
+    // below repaints when the network or an image has answered.
+    if let (Some(controller), Some(images)) = (controller.as_ref(), images.as_ref()) {
+        publish_home(&window, controller, images);
+
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Home>().on_chip_clicked(move |index| {
+                controller.select_chip(index.max(0) as usize);
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Home>().on_retry(move || {
+                controller.request_home();
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                }
+            });
+        }
+        // Task 12: pull-to-refresh restarts the feed (the shelves stay until the answer
+        // replaces them), and reaching the end of the feed asks for the next page, which
+        // is appended. Both republish at once so the pull ring and the end-of-feed
+        // indicator follow the tap without waiting for the backend.
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Home>().on_refresh(move || {
+                controller.request_home();
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Home>().on_load_more(move || {
+                controller.request_home_more();
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                }
+            });
+        }
+        // Task 13: Explore's callbacks. The tab's retry refetches the catalogues; a mood
+        // button pushes the mood page (task 09's stack) and asks for that category, and
+        // the mood page's retry asks for the same one again. Back pops it through the
+        // shell's single path — no separate handling is needed here.
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Explore>().on_retry(move || {
+                controller.refresh_explore();
+                if let Some(window) = weak.upgrade() {
+                    publish_explore(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            let nav = nav.clone();
+            window.global::<Explore>().on_open_mood(move |group, mood| {
+                let Some((title, params)) =
+                    controller.mood_button(group.max(0) as usize, mood.max(0) as usize)
+                else {
+                    return;
+                };
+                nav.push_mood(params.clone());
+                controller.request_mood(&params, &title);
+                if let Some(window) = weak.upgrade() {
+                    publish_nav(&nav, &window.global::<Nav>());
+                    publish_explore(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Explore>().on_mood_retry(move || {
+                controller.refresh_mood();
+                if let Some(window) = weak.upgrade() {
+                    publish_explore(&window, &controller, &images);
+                }
+            });
+        }
+        // The catalogue taps open album/playlist/artist pages (task 15) and play (tasks
+        // 18-22); until then they are logged, so the bridge is visible on the device.
+        window.global::<Explore>().on_card_clicked(|shelf, item| {
+            log::info!("android controller: explore card shelf {shelf} item {item} tapped");
+        });
+        window.global::<Explore>().on_song_clicked(|row| {
+            log::info!("android controller: explore song {row} tapped");
+        });
+        window.global::<Explore>().on_mood_card_clicked(|shelf, item| {
+            log::info!("android controller: mood shelf {shelf} item {item} tapped");
+        });
+        window.global::<Explore>().on_mood_song_clicked(|shelf, row| {
+            log::info!("android controller: mood shelf {shelf} song {row} tapped");
+        });
+        // The album/playlist/artist pages (task 15) and playback (tasks 18-22) consume
+        // these taps; until then they are logged, so the bridge is visible on the device.
+        window.global::<Home>().on_shelf_item_clicked(|shelf, item| {
+            log::info!("android controller: shelf {shelf} item {item} tapped");
+        });
+        window.global::<Home>().on_row_clicked(|row| {
+            log::info!("android controller: row {row} tapped");
+        });
+
+        // Task 11's on-device proof: 5,000 rows through the virtualised list. Debug builds
+        // only, like the probes above; release never lays the button out nor wires this.
+        #[cfg(debug_assertions)]
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            let nav = nav.clone();
+            window.global::<Home>().on_open_stress(move || {
+                controller.load_stress(5000);
+                nav.push_track_list();
+                if let Some(window) = weak.upgrade() {
+                    publish_nav(&nav, &window.global::<Nav>());
+                    publish_list(&window, &controller, &images);
+                }
+            });
+        }
+    }
+
+    // Task 08's on-device proof, debug builds only (the same idea as tasks 04-07): the
+    // switcher on the screen cycles the preset list and flips light/dark, so a theme
+    // switch is seen live while there is no Settings screen yet (07 §7.3). Release
+    // builds never lay the switcher out and never wire it.
+    #[cfg(debug_assertions)]
+    {
+        // The picked preset and the mode, UI-thread only, so a Cell is enough. Each
+        // callback gets its own clone taken straight from `selection`, which itself
+        // never moves.
+        let selection = std::rc::Rc::new(std::cell::Cell::new((start, system_dark)));
+        window.set_debug_controls(true);
+        let weak = window.as_weak();
+        let next_selection = selection.clone();
+        window.on_theme_next(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let (index, dark) = next_selection.get();
+            let index = (index + 1) % ytm_rs::android::theme::presets().len();
+            next_selection.set((index, dark));
+            apply_theme(&window, &ytm_rs::android::theme::presets()[index], dark);
+        });
+        let weak = window.as_weak();
+        let mode_selection = selection.clone();
+        window.on_mode_toggle(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let (index, dark) = mode_selection.get();
+            mode_selection.set((index, !dark));
+            apply_theme(&window, &ytm_rs::android::theme::presets()[index], !dark);
+        });
+    }
+
+    // Task 11's bridge clock. It drains the backend's answers and checks whether an
+    // image arrived roughly thirty times a second; it does no JNI and nothing else, and
+    // the Slint scene repaints only when the published model actually changed (02 §3).
+    // Kept in a local so the timer lives for the whole event loop.
+    let _frame_timer = if let (Some(controller), Some(images)) = (controller, images) {
+        let weak = window.as_weak();
+        let timer = slint::Timer::default();
+        // Artwork arrives in bursts (six downloads at a time). Republishing the Home
+        // model per picture would replace the shelves under the finger, so a burst is
+        // coalesced: the page is rewritten once it has been quiet for 250 ms. A new
+        // backend answer (a chip, a retry) is published at once.
+        let mut artwork_pending = false;
+        let mut artwork_quiet_since = std::time::Instant::now();
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
+            let changed = controller.drain();
+            if images.take_dirty() {
+                artwork_pending = true;
+                artwork_quiet_since = std::time::Instant::now();
+            }
+            let artwork_ready =
+                artwork_pending && artwork_quiet_since.elapsed() >= Duration::from_millis(250);
+            if changed || artwork_ready {
+                artwork_pending = false;
+                if let Some(window) = weak.upgrade() {
+                    publish_home(&window, &controller, &images);
+                    publish_explore(&window, &controller, &images);
+                }
+            }
+        });
+        Some(timer)
+    } else {
+        None
+    };
+
+    if let Err(error) = window.run() {
+        log::error!("Slint event loop failed: {error}");
+    }
+}
+
+/// Writes the navigation state into the `Nav` global after a change, so the `.slint`
+/// side only ever reads it (02 §2): the tab on screen, how deep that tab's stack is, the
+/// "Stack level N" line and the top page's title. Every callback publishes through here,
+/// which is what keeps the level line right when a pop leaves a page below it.
+fn publish_nav(nav: &ytm_rs::android::controller::Navigator, shell: &Nav<'_>) {
+    shell.set_current_tab(nav.tab() as i32);
+    shell.set_stack_depth(nav.depth() as i32);
+    let depth = nav.depth() as u64;
+    shell.set_depth_label(ytm_rs::android::controller::page_labels(depth).2.into());
+    shell.set_top_title(nav.top_title().unwrap_or_default().into());
+    shell.set_top_kind(nav.top_kind());
+}
+
+/// Writes one preset's tokens for one mode into the `Palette` global (07 §7.3): the
+/// loader in the shared library derived them, Rust mutates the properties, and Slint
+/// repaints in one frame. The measures (radii, spacing) stay at the global's defaults:
+/// no theme changes them (07 §2.1).
+fn apply_theme(window: &MainWindow, preset: &ytm_rs::android::theme::Preset, dark: bool) {
+    let tokens = preset.tokens(dark);
+    let argb = |c: ytm_rs::android::theme::Rgba| slint::Color::from_argb_encoded(c.argb());
+    let palette = window.global::<Palette>();
+    palette.set_accent(argb(tokens.accent));
+    palette.set_accent_pressed(argb(tokens.accent_pressed));
+    palette.set_background(argb(tokens.background));
+    palette.set_surface(argb(tokens.surface));
+    palette.set_surface_elevated(argb(tokens.surface_elevated));
+    palette.set_text_primary(argb(tokens.text_primary));
+    palette.set_text_secondary(argb(tokens.text_secondary));
+    palette.set_text_tertiary(argb(tokens.text_tertiary));
+    palette.set_separator(argb(tokens.separator));
+    palette.set_control_fill(argb(tokens.control_fill));
+    // 07 §7.3's invalidate_themed_caches: a subtree drawn into an offscreen buffer
+    // binds its cache-rendering-hint to Palette.theme-generation, so bumping it drops
+    // every stale bitmap on the next frame.
+    palette.set_theme_generation(palette.get_theme_generation() + 1);
+    // The switcher's labels follow the theme; release builds hide them with it.
+    let (next, name, mode) = ytm_rs::android::theme::debug_labels(&preset.name, dark);
+    window.set_theme_next_label(next.into());
+    window.set_theme_name_label(name.into());
+    window.set_mode_name_label(mode.into());
+}
+
+/// Fills task 10's `GalleryText` global once, before the window runs. The gallery is a
+/// debug page; the strings still come from tr! so a translator sees them, and the
+/// state captions follow `ComponentState`'s order.
+fn apply_gallery(window: &MainWindow) {
+    let labels = ytm_rs::android::components::gallery_labels();
+    let gallery = window.global::<GalleryText>();
+    gallery.set_title(labels.title.into());
+    gallery.set_track_row_title(labels.track_row.into());
+    gallery.set_shelf_title(labels.shelf.into());
+    gallery.set_collapsing_header_title(labels.collapsing_header.into());
+    gallery.set_chip_title(labels.chip.into());
+    gallery.set_sheet_title(labels.sheet.into());
+    gallery.set_slider_title(labels.slider.into());
+    gallery.set_skeleton_title(labels.skeleton.into());
+    gallery.set_snackbar_title(labels.snackbar.into());
+    gallery.set_tab_bar_title(labels.tab_bar.into());
+    gallery.set_mini_player_title(labels.mini_player.into());
+    gallery.set_demo_title(labels.demo_title.into());
+    gallery.set_demo_artist(labels.demo_artist.into());
+    gallery.set_demo_duration(labels.demo_duration.into());
+    gallery.set_demo_section(labels.demo_section.into());
+    gallery.set_demo_subtitle(labels.demo_subtitle.into());
+    gallery.set_demo_chip(labels.demo_chip.into());
+    gallery.set_demo_sheet_title(labels.demo_sheet_title.into());
+    gallery.set_demo_row_title(labels.demo_row_title.into());
+    gallery.set_demo_row_detail(labels.demo_row_detail.into());
+    gallery.set_demo_error(labels.demo_error.into());
+    gallery.set_demo_message(labels.demo_message.into());
+    gallery.set_demo_action(labels.demo_action.into());
+    gallery.set_menu_label(labels.menu.into());
+    gallery.set_see_all_label(labels.see_all.into());
+    gallery.set_play_label(labels.play.into());
+    gallery.set_pause_label(labels.pause.into());
+    gallery.set_shuffle_label(labels.shuffle.into());
+    gallery.set_close_label(labels.close.into());
+    gallery.set_next_label(labels.next.into());
+    gallery.set_loading_label(labels.loading.into());
+
+    let states: Vec<slint::SharedString> =
+        ytm_rs::android::components::gallery_state_labels().iter().map(|s| slint::SharedString::from(*s)).collect();
+    gallery.set_state_labels(slint::ModelRc::new(slint::VecModel::from(states)));
+    let tabs: Vec<slint::SharedString> =
+        ytm_rs::android::controller::tab_labels().iter().map(|s| slint::SharedString::from(*s)).collect();
+    gallery.set_tab_labels(slint::ModelRc::new(slint::VecModel::from(tabs)));
+}
+
+/// Writes the controller's Home view into the `Home` global (task 11). Each card and row
+/// carries the decoded artwork if the pipeline already has it; the misses are requested
+/// as a side effect and arrive on a later frame. A local cache keeps one `slint::Image`
+/// per URL, so the same cover shown in two shelves is copied once and shared.
+fn publish_home(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let view = controller.home();
+    let shelves = build_shelves(&view.shelves, images);
+
+    let home = window.global::<Home>();
+    home.set_loading(view.loading);
+    home.set_loading_more(view.loading_more);
+    home.set_has_more(view.has_more);
+    home.set_error(view.error.unwrap_or_default().into());
+    home.set_selected_chip(view.chips.iter().position(|chip| chip.selected).map_or(-1, |i| i as i32));
+    let chips: Vec<SharedString> = view.chips.iter().map(|chip| chip.title.as_str().into()).collect();
+    home.set_chips(ModelRc::new(VecModel::from(chips)));
+    home.set_shelves(ModelRc::new(VecModel::from(shelves)));
+}
+
+/// Turns the controller's shelf views into the Slint model Home and the mood page both
+/// bind, sharing one decoded `slint::Image` per URL through a local cache.
+fn build_shelves(
+    shelves: &[ytm_rs::android::controller::HomeShelfView],
+    images: &ytm_rs::android::images::ImagePipeline,
+) -> Vec<HomeShelf> {
+    use ytm_rs::android::controller::HomeSection;
+
+    let mut cache = HashMap::new();
+    shelves
+        .iter()
+        .map(|shelf| match &shelf.section {
+            HomeSection::Cards(cards) => {
+                let items: Vec<ShelfItem> = cards
+                    .iter()
+                    .map(|card| ShelfItem {
+                        title: card.title.as_str().into(),
+                        subtitle: card.subtitle.as_str().into(),
+                        artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), 144),
+                    })
+                    .collect();
+                HomeShelf {
+                    title: shelf.title.as_str().into(),
+                    kind: 0,
+                    cards: ModelRc::new(VecModel::from(items)),
+                    rows: ModelRc::new(VecModel::from(Vec::<RowItem>::new())),
+                }
+            }
+            HomeSection::Songs(rows) => {
+                let items: Vec<RowItem> = rows
+                    .iter()
+                    .map(|row| RowItem {
+                        title: row.title.as_str().into(),
+                        artist: row.artist.as_str().into(),
+                        duration: row.duration.as_str().into(),
+                        artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), 48),
+                    })
+                    .collect();
+                HomeShelf {
+                    title: shelf.title.as_str().into(),
+                    kind: 1,
+                    cards: ModelRc::new(VecModel::from(Vec::<ShelfItem>::new())),
+                    rows: ModelRc::new(VecModel::from(items)),
+                }
+            }
+        })
+        .collect()
+}
+
+/// Writes the controller's Explore and mood views into the `Explore` global (task 13):
+/// the catalogues, the mood groups and the page the open mood holds. Like Home, each
+/// card and row carries the decoded artwork if the pipeline has it.
+fn publish_explore(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let view = controller.explore();
+    let mut cache = HashMap::new();
+    let new_releases: Vec<ShelfItem> = view
+        .new_albums
+        .iter()
+        .map(|card| ShelfItem {
+            title: card.title.as_str().into(),
+            subtitle: card.subtitle.as_str().into(),
+            artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), 144),
+        })
+        .collect();
+    let top: Vec<RowItem> = view
+        .top
+        .iter()
+        .map(|row| RowItem {
+            title: row.title.as_str().into(),
+            artist: row.artist.as_str().into(),
+            duration: row.duration.as_str().into(),
+            artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), 48),
+        })
+        .collect();
+    let charts: Vec<ShelfItem> = view
+        .charts
+        .iter()
+        .map(|card| ShelfItem {
+            title: card.title.as_str().into(),
+            subtitle: card.subtitle.as_str().into(),
+            artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), 144),
+        })
+        .collect();
+    let groups: Vec<MoodGroup> = view
+        .moods
+        .iter()
+        .map(|group| MoodGroup {
+            title: group.title.as_str().into(),
+            moods: ModelRc::new(VecModel::from(
+                group
+                    .moods
+                    .iter()
+                    .map(|mood| MoodItem { title: mood.title.as_str().into(), stripe: argb_color(mood.color) })
+                    .collect::<Vec<_>>(),
+            )),
+        })
+        .collect();
+
+    let mood = controller.mood();
+    let mood_shelves = build_shelves(&mood.shelves, images);
+
+    let explore = window.global::<Explore>();
+    explore.set_loading(view.loading);
+    explore.set_error(view.error.unwrap_or_default().into());
+    explore.set_new_releases(ModelRc::new(VecModel::from(new_releases)));
+    explore.set_top_songs(ModelRc::new(VecModel::from(top)));
+    explore.set_charts(ModelRc::new(VecModel::from(charts)));
+    explore.set_mood_groups(ModelRc::new(VecModel::from(groups)));
+    explore.set_mood_title(mood.title.into());
+    explore.set_mood_loading(mood.loading);
+    explore.set_mood_error(mood.error.unwrap_or_default().into());
+    explore.set_mood_shelves(ModelRc::new(VecModel::from(mood_shelves)));
+}
+
+/// A YouTube stripe colour (ARGB) as a Slint colour. The desktop drops the alpha byte the
+/// same way (`Color32::from_rgb`), so a mood's stripe is always opaque.
+fn argb_color(argb: u32) -> slint::Color {
+    slint::Color::from_rgb_u8((argb >> 16) as u8, (argb >> 8) as u8, argb as u8)
+}
+
+/// Fills task 11's virtualised list (`Home.list-rows`) from the controller. Like Home, it
+/// shares one `slint::Image` per distinct thumbnail, so 5,000 rows are 5,000 cheap handles
+/// over a handful of decoded covers, not 5,000 copies of the pixels. Debug-only today
+/// (the stress probe); tasks 15-16's album and Library lists will call it for real.
+#[cfg(debug_assertions)]
+fn publish_list(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let rows = controller.list();
+    let mut cache = HashMap::new();
+    let items: Vec<RowItem> = rows
+        .iter()
+        .map(|row| RowItem {
+            title: row.title.as_str().into(),
+            artist: row.artist.as_str().into(),
+            duration: row.duration.as_str().into(),
+            artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), 48),
+        })
+        .collect();
+    let home = window.global::<Home>();
+    home.set_list_title(controller.list_title().into());
+    home.set_list_rows(ModelRc::new(VecModel::from(items)));
+}
+
+/// One decoded picture as a `slint::Image`, shared by every call site's local cache.
+fn cached_artwork(
+    cache: &mut HashMap<(Option<String>, u32), slint::Image>,
+    images: &ytm_rs::android::images::ImagePipeline,
+    url: Option<&str>,
+    px: u32,
+) -> slint::Image {
+    let key = (url.map(str::to_owned), px);
+    if let Some(image) = cache.get(&key) {
+        return image.clone();
+    }
+    let image = match url.and_then(|url| images.get(url, px)) {
+        Some(decoded) => slint::Image::from_rgba8(
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                &decoded.rgba,
+                decoded.width,
+                decoded.height,
+            ),
+        ),
+        None => slint::Image::default(),
+    };
+    cache.insert(key, image.clone());
+    image
+}

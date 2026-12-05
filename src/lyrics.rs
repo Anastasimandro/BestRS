@@ -417,6 +417,7 @@ impl Client {
     }
 
     /// A valid JWT, from cache or by running the Turnstile challenge.
+    #[cfg(not(target_os = "android"))]
     async fn token(&self, force_new: bool) -> anyhow::Result<String> {
         let mut slot = self.jwt.lock().await;
         if let Some(t) = slot.as_ref().filter(|t| !force_new && jwt_seconds_left(t) > 60) {
@@ -448,6 +449,16 @@ impl Client {
         log::info!("lyrics: new access token ({}h)", jwt_seconds_left(&jwt) / 3600);
         *slot = Some(jwt.clone());
         Ok(jwt)
+    }
+
+    // Android has no Cloudflare webview to solve the challenge with (turnstile is
+    // desktop-only, plan 04): this source fails here, and the unverified ones stand in.
+    #[cfg(target_os = "android")]
+    async fn token(&self, _force_new: bool) -> anyhow::Result<String> {
+        // The JWT state stays desktop-only for now; touching it here keeps the fields
+        // alive until a challenge solver exists on this platform (task 18/21 revisit).
+        let _ = (&self.jwt_file, &self.webview_profile, &self.jwt, &self.challenge_failed);
+        anyhow::bail!("the lyrics sign-in isn't available on this platform")
     }
 }
 

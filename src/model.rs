@@ -26,6 +26,15 @@ impl Thumb {
     }
 }
 
+/// A small picture, and the name it shows when hovered. The Discord presence (desktop)
+/// and the artist responses (`backend`) both pass one around, so it lives with the app's
+/// types rather than with either feature.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Badge {
+    pub name: String,
+    pub url: String,
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Link {
     pub name: String,
@@ -218,4 +227,61 @@ pub struct Chip {
     /// Browse params selecting this mood; `None` clears the filter.
     pub params: Option<String>,
     pub selected: bool,
+}
+
+/// Translate YouTube Music's standard browse-category names to the interface's language,
+/// leaving anything else (a playlist's own title) as it arrived. The desktop pages and the
+/// Android Explore/Mood screens share it, so the two never drift (`ui/pages.rs` delegates
+/// here). It borrows: `tr!` returns the loaded message, and the catch-all the input.
+pub fn browse_label(title: &str) -> &str {
+    match title {
+        "Moods & genres" => tr!("nav-mood-genres"),
+        "Podcasts" => tr!("nav-podcasts"),
+        "Moods & moments" => tr!("mood-group-moments"),
+        "Genres" => tr!("mood-group-genres"),
+        "Autumn" => tr!("mood-autumn"),
+        "Chill" => tr!("mood-chill"),
+        "Commute" => tr!("mood-commute"),
+        "Energize" => tr!("mood-energize"),
+        "Feel good" => tr!("mood-feel-good"),
+        "Focus" => tr!("mood-focus"),
+        "Gaming" => tr!("mood-gaming"),
+        "Party" => tr!("mood-party"),
+        "Relax" => tr!("mood-relax"),
+        "Romance" => tr!("mood-romance"),
+        "Sad" => tr!("mood-sad"),
+        "Sleep" => tr!("mood-sleep"),
+        "Summer" => tr!("mood-summer"),
+        "Winter" => tr!("mood-winter"),
+        "Workout" => tr!("mood-workout"),
+        "African" => tr!("genre-african"),
+        "Arabic" => tr!("genre-arabic"),
+        "Blues" => tr!("genre-blues"),
+        "Bollywood & Indian" => tr!("genre-bollywood"),
+        "Classical" => tr!("genre-classical"),
+        "Country & Americana" => tr!("genre-country"),
+        "Dance & electronic" => tr!("genre-dance"),
+        "Decades" => tr!("genre-decades"),
+        "Family" => tr!("genre-family"),
+        "Folk & acoustic" => tr!("genre-folk"),
+        "German hip-hop" => tr!("genre-german-hip-hop"),
+        "German pop" => tr!("genre-german-pop"),
+        "Hip-hop" => tr!("genre-hip-hop"),
+        "Indie & alternative" => tr!("genre-indie"),
+        "J-Pop" => tr!("genre-j-pop"),
+        "Jazz" => tr!("genre-jazz"),
+        "K-Pop" => tr!("genre-k-pop"),
+        "Latin" => tr!("genre-latin"),
+        "Mandopop & cantopop" => tr!("genre-mandopop"),
+        "Metal" => tr!("genre-metal"),
+        "Pop" => tr!("genre-pop"),
+        "R&B & soul" => tr!("genre-rnb"),
+        "Reggae & caribbean" => tr!("genre-reggae"),
+        "Rock" => tr!("genre-rock"),
+        "Schlager" => tr!("genre-schlager"),
+        "Soundtracks & musicals" => tr!("genre-soundtracks"),
+        "Throwback" => tr!("home-throwback"),
+        "Song mixes" => tr!("home-song-mixes"),
+        _ => title,
+    }
 }

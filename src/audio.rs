@@ -12,7 +12,12 @@ use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::mixer::{Mixer, MixerSource};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
 
+// Android has no AirPlay (plan 01 §2): its stand-in at the bottom of this file keeps the
+// engine's shape, inert by construction — no speaker is ever found, so nothing connects.
+#[cfg(not(target_os = "android"))]
 use crate::airplay;
+#[cfg(target_os = "android")]
+use airplay_stub as airplay;
 use crate::stream::{self, Shared};
 
 pub use crate::stream::TrackDecoder;
@@ -64,6 +69,14 @@ pub enum AudioCmd {
     /// An AirPlay speaker's handshake (`id`, called `name`) is done, on a thread of its own
     /// so the engine stays responsive meanwhile.
     AirPlay { id: String, name: String, session: anyhow::Result<Box<airplay::Session>> },
+    /// Debug builds on Android only (`src/android/platform.rs`'s self-check): a synthesized
+    /// tone through the real engine path — device open, mixer, `Tempo`, `Meter`, player —
+    /// because the stream resolver that produces a real song's decoder is task 18, and the
+    /// audio stack has to be provable on the phone before that (08 task 06: "a track
+    /// plays"). cpal's AAudio host reads `ndk-context`, which android-activity initializes
+    /// before `android_main`, so the device opens without further ceremony.
+    #[cfg(all(target_os = "android", debug_assertions))]
+    SelfCheck { seconds: u32 },
 }
 
 pub enum AudioEvent {
@@ -1324,6 +1337,46 @@ fn run(
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
             }
+            // The self-check's tone, driven exactly like a song: the engine opens the
+            // device, tracks the position through `Tempo`, and reports `Finished` at the
+            // end, so logcat shows the whole lifecycle a real track will go through.
+            #[cfg(all(target_os = "android", debug_assertions))]
+            Ok(AudioCmd::SelfCheck { seconds }) => {
+                let ms = u64::from(seconds) * 1000;
+                log::info!("audio: self-check tone, {seconds} s of 440 Hz through the engine");
+                if (!output.is_open() || output.default_changed()) && !output.open(tx.clone(), &status) {
+                    let _ = events.send(AudioEvent::Error("No audio output device".into()));
+                    wake();
+                }
+                clear_queued(&mut queued, &mut prepare_sent, true);
+                clear(&mut player, &output);
+                pause_at = None;
+                rewind = None;
+                status.hushed.store(false, Ordering::Relaxed);
+                fade_out = Arc::new(AtomicU32::new(0));
+                song_ms = Arc::new(AtomicU64::new(0));
+                // Not the `tempo` closure below: that one's parameter type is fixed by the
+                // decoder arms, and this source is rodio's, not a `TrackDecoder`.
+                let tone = rodio::Source::take_duration(rodio::source::SineWave::new(440.0), Duration::from_millis(ms));
+                player.append(Meter::new(
+                    crate::audio::tempo::Tempo::new(tone, status.speed.clone(), Duration::ZERO, song_ms.clone()),
+                    status.clone(),
+                    0,
+                    fade_out.clone(),
+                ));
+                player.play();
+                length = Some(Duration::from_millis(ms));
+                quiet_from = None;
+                current = 1;
+                seekable = false;
+                prepared_seek = Prepared::default();
+                ending_sent = false;
+                status.duration_ms.store(ms, Ordering::Relaxed);
+                status.stream_ms.store(ms, Ordering::Relaxed);
+                status.started_gen.store(1, Ordering::Release);
+                status.set_position(0);
+                status.playing.store(true, Ordering::Relaxed);
+            }
             Ok(AudioCmd::QueueNext { after, generation, tempo: next_tempo, song_ms: next_song_ms, shared: s, fallback_duration_ms }) => {
                 let prev_failed = (after == current
                     && current != 0
@@ -2259,5 +2312,68 @@ mod tests {
             assert!(rx.try_recv().is_err());
             assert!(player.empty());
         }
+    }
+}
+
+
+// Android: AirPlay doesn't exist there (plan 01 §2; the module matrix drops it), and its
+// crate isn't in the Android graph. This stand-in answers every call the engine makes
+// with the shape it expects, and it is dead by construction: `find` never finds a
+// speaker, `discover` never announces one, and the connect path sits behind the `if let
+// Some(speaker) = self.airplay_target()` that can never be taken. The desktop's real
+// one is `crate::airplay`.
+#[cfg(target_os = "android")]
+mod airplay_stub {
+    use std::time::Duration;
+
+    pub const PREFIX: &str = "airplay:";
+    /// Never reached: a speaker is only in use after a session played on it.
+    pub const LATENCY: Duration = Duration::ZERO;
+
+    pub fn discover() {}
+
+    pub fn find(_: &str) -> Option<Speaker> {
+        None
+    }
+
+    pub fn describe(_: &anyhow::Error) -> String {
+        "AirPlay isn't available".into()
+    }
+
+    pub struct Speaker {
+        pub id: String,
+        pub name: String,
+    }
+
+    pub struct Session;
+
+    impl Session {
+        pub fn connect(_: &Speaker) -> anyhow::Result<Session> {
+            anyhow::bail!("AirPlay isn't available")
+        }
+
+        pub fn volume(&self) -> Option<f32> {
+            None
+        }
+
+        pub fn play<S>(self, _: S, _: impl Fn() + Send + 'static) -> anyhow::Result<Stream> {
+            anyhow::bail!("AirPlay isn't available")
+        }
+    }
+
+    pub struct Stream;
+
+    impl Stream {
+        pub fn pauses(&self) -> bool {
+            false
+        }
+
+        pub fn pause(&self) {}
+
+        pub fn resume(&self) {}
+
+        pub fn flush(&self) {}
+
+        pub fn set_volume(&self, _: f32) {}
     }
 }

@@ -1,0 +1,179 @@
+// A bottom sheet (07 §9) used for the queue, quick settings and menus. It is a
+// container: the rows arrive as SheetItem values so the same surface serves every menu,
+// and the close button is a 48 dp target of its own.
+//
+// The loading state lays the Skeleton where the rows will be; the error state names the
+// failure instead of showing an empty menu.
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { ComponentState, SheetItem } from "types.slint";
+import { IconButton } from "common.slint";
+import { Skeleton } from "skeleton.slint";
+
+component SheetRow inherits Rectangle {
+    in property <SheetItem> item;
+    in property <bool> active: true;
+    callback clicked();
+
+    height: 56px;
+    opacity: root.item.enabled && root.active ? 1.0 : 0.38;
+    accessible-role: button;
+    accessible-label: root.item.label;
+    accessible-description: root.item.detail;
+    accessible-enabled: root.item.enabled && root.active;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: Palette.control-fill;
+        opacity: row-touch.pressed ? 1.0 : 0.0;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.item.label;
+                color: root.item.destructive ? Palette.accent : Palette.text-primary;
+                font-size: Typography.body;
+                font-weight: Typography.body-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+
+            Text {
+                text: root.item.detail;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+                overflow: elide;
+                wrap: no-wrap;
+                visible: root.item.detail != "";
+            }
+        }
+
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Palette.text-tertiary;
+            cross-axis-self-alignment: center;
+        }
+    }
+
+    row-touch := TouchArea {
+        enabled: root.item.enabled && root.active;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component Sheet inherits Rectangle {
+    in property <ComponentState> state: ComponentState.normal;
+    in property <string> title;
+    in property <string> close-label;
+    in property <string> loading-label;
+    in property <string> error-label;
+    in property <[SheetItem]> rows;
+    callback close();
+    callback row-clicked(int);
+
+    height: content.preferred-height;
+    background: Palette.surface-elevated;
+    border-radius: Palette.radius-xl;
+    opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    content := VerticalLayout {
+        padding-bottom: 12px;
+        spacing: 0px;
+
+        Rectangle {
+            height: 16px;
+            background: Palette.surface-elevated;
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 8px;
+                width: 36px;
+                height: 4px;
+                border-radius: 2px;
+                background: Palette.separator;
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 8px;
+            padding-top: 12px;
+            padding-bottom: 8px;
+            spacing: 8px;
+
+            Text {
+                text: root.title;
+                color: Palette.text-primary;
+                font-size: Typography.title;
+                font-weight: Typography.title-weight;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+
+            IconButton {
+                kind: 4;
+                label: root.close-label;
+                enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+                highlighted: root.state == ComponentState.pressed;
+                clicked => {
+                    root.close();
+                }
+            }
+        }
+
+        if root.state == ComponentState.loading: VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            for i in 3: Skeleton {
+                state: ComponentState.loading;
+                label: root.loading-label;
+            }
+        }
+
+        if root.state == ComponentState.error: VerticalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-bottom: 12px;
+
+            Text {
+                text: root.error-label;
+                color: Palette.accent;
+                font-size: Typography.subhead;
+                font-weight: Typography.subhead-weight;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.state != ComponentState.loading && root.state != ComponentState.error: VerticalLayout {
+            for row[i] in root.rows: SheetRow {
+                item: row;
+                active: root.state != ComponentState.disabled;
+                clicked => {
+                    root.row-clicked(i);
+                }
+            }
+        }
+    }
+}

@@ -609,58 +609,11 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     }
 }
 
-/// Translate standard browse labels while keeping YouTube's titles and filter params intact.
+/// Translate standard browse labels while keeping YouTube's titles and filter params
+/// intact. The table lives in `crate::model` so the Android Explore/Mood screens share
+/// one copy instead of a second that drifts.
 fn browse_label(title: &str) -> &str {
-    match title {
-        "Moods & genres" => tr!("nav-mood-genres"),
-        "Podcasts" => tr!("nav-podcasts"),
-        "Moods & moments" => tr!("mood-group-moments"),
-        "Genres" => tr!("mood-group-genres"),
-        "Autumn" => tr!("mood-autumn"),
-        "Chill" => tr!("mood-chill"),
-        "Commute" => tr!("mood-commute"),
-        "Energize" => tr!("mood-energize"),
-        "Feel good" => tr!("mood-feel-good"),
-        "Focus" => tr!("mood-focus"),
-        "Gaming" => tr!("mood-gaming"),
-        "Party" => tr!("mood-party"),
-        "Relax" => tr!("mood-relax"),
-        "Romance" => tr!("mood-romance"),
-        "Sad" => tr!("mood-sad"),
-        "Sleep" => tr!("mood-sleep"),
-        "Summer" => tr!("mood-summer"),
-        "Winter" => tr!("mood-winter"),
-        "Workout" => tr!("mood-workout"),
-        "African" => tr!("genre-african"),
-        "Arabic" => tr!("genre-arabic"),
-        "Blues" => tr!("genre-blues"),
-        "Bollywood & Indian" => tr!("genre-bollywood"),
-        "Classical" => tr!("genre-classical"),
-        "Country & Americana" => tr!("genre-country"),
-        "Dance & electronic" => tr!("genre-dance"),
-        "Decades" => tr!("genre-decades"),
-        "Family" => tr!("genre-family"),
-        "Folk & acoustic" => tr!("genre-folk"),
-        "German hip-hop" => tr!("genre-german-hip-hop"),
-        "German pop" => tr!("genre-german-pop"),
-        "Hip-hop" => tr!("genre-hip-hop"),
-        "Indie & alternative" => tr!("genre-indie"),
-        "J-Pop" => tr!("genre-j-pop"),
-        "Jazz" => tr!("genre-jazz"),
-        "K-Pop" => tr!("genre-k-pop"),
-        "Latin" => tr!("genre-latin"),
-        "Mandopop & cantopop" => tr!("genre-mandopop"),
-        "Metal" => tr!("genre-metal"),
-        "Pop" => tr!("genre-pop"),
-        "R&B & soul" => tr!("genre-rnb"),
-        "Reggae & caribbean" => tr!("genre-reggae"),
-        "Rock" => tr!("genre-rock"),
-        "Schlager" => tr!("genre-schlager"),
-        "Soundtracks & musicals" => tr!("genre-soundtracks"),
-        "Throwback" => tr!("home-throwback"),
-        "Song mixes" => tr!("home-song-mixes"),
-        _ => title,
-    }
+    crate::model::browse_label(title)
 }
 
 /// A group of Moods & genres: its categories in as many columns as fit, each opening its page.

@@ -1,0 +1,230 @@
+import { Palette } from "palette.slint";
+import { Nav, TabRootPlaceholder, PushedPagePlaceholder } from "nav.slint";
+import { TabBar } from "components/tab-bar.slint";
+import { MiniPlayer } from "components/mini-player.slint";
+import { ComponentGallery } from "components/gallery.slint";
+import { ComponentState } from "components/types.slint";
+import { Home, HomePage, TrackListPage } from "home.slint";
+import { ExplorePage, MoodPage } from "explore.slint";
+
+// The mini player is components/mini-player.slint from task 10 on: the same pill the
+// gallery exercises, so the shell's debug slot is the real surface playback will drive
+// (tasks 18-20) instead of a second placeholder.
+
+// The app's structure (task 09): a tab's content, the mini player's slot above the tab
+// bar, and the Back gesture over the whole thing. The root is a FocusScope so the
+// window's Back reaches the navigation controller first (see key-pressed).
+//
+// The safe-area insets arrive from the Window (the only element that has them) through
+// MainWindow: the backend hands them over as the system reports system bars, the
+// cutout and the gesture area, already in logical pixels. 10 §9: insets, never fixed
+// padding — gesture and button navigation give different bottoms, and landscape puts
+// the cutout on a side.
+export component Shell inherits FocusScope {
+    in property <length> safe-top: 0px;
+    in property <length> safe-bottom: 0px;
+    in property <length> safe-left: 0px;
+    in property <length> safe-right: 0px;
+
+    // Debug builds only (the same probes as tasks 05-08, living on the Home tab until
+    // Settings arrives with task 17): the share-log button and the theme switcher.
+    // Release never sets the flag, so neither the slot nor the controls lay out.
+    in property <bool> debug-controls: false;
+    in property <string> share-log-label;
+    in property <string> theme-next-label;
+    in property <string> theme-name-label;
+    in property <string> mode-name-label;
+    callback share-log();
+    callback theme-next();
+    callback mode-toggle();
+    callback open-gallery();
+
+    // The system Back, delivered as Key.Back on every API level (34+ through the
+    // OnBackInvokedCallback, earlier through the key stream — both mapped by the
+    // backend). A page to pop is popped; at the tab root Back is rejected, which is the
+    // backend's cue to finish the activity. Tasks 12+ will let the pages intercept first
+    // through this same path, the focused child deciding before this scope.
+    // Key events only reach the focused item and its ancestors (i-slint-core's
+    // dispatch_key_event), and nothing in the shell takes focus on its own: without
+    // this the Back pair the backend dispatches would go nowhere and the activity
+    // would finish even with pages on the stack. Nothing here takes focus away from
+    // the scope for good, so it keeps it across taps and tab switches.
+    //
+    // One Back reaches the shell twice: the activity's key stream and the framework's
+    // OnBackInvokedCallback each deliver their own press+release pair (measured on the
+    // device: a single Back popped two pages). Both belong to the one key event, so the
+    // pop is committed on the release and a short window from there consumes the twin of
+    // that same Back without acting again: it neither pops a second page nor, from the
+    // last page, closes the app (rejecting at the root is what closes it). Committing on
+    // the release is also how Android's own back model commits, so a held key commits
+    // once and never outlasts the window.
+    property <bool> back-down: false;
+    property <bool> back-twin: false;
+    twin-guard := Timer {
+        interval: 60ms;
+        running: root.back-twin;
+        triggered => {
+            root.back-twin = false;
+        }
+    }
+    init => {
+        root.focus();
+    }
+
+    key-pressed(e) => {
+        if (e.text == Key.Back) {
+            if (root.back-twin) {
+                // The twin of a Back already committed: consume it without acting again.
+                return accept;
+            }
+            if (Nav.stack-depth > 0) {
+                root.back-down = true;
+                return accept;
+            }
+            return reject;
+        }
+        return reject;
+    }
+
+    // Consuming the release matters on API levels before the OnBackInvokedCallback: an
+    // unhandled Back key-up is what makes the Java activity call onBackPressed and
+    // close, so a pop would close the app on the release instead of the press. The
+    // twin's release closes the window it opened.
+    key-released(e) => {
+        if (e.text == Key.Back) {
+            if (root.back-down) {
+                root.back-down = false;
+                Nav.pop();
+                root.back-twin = true;
+                return accept;
+            }
+            if (root.back-twin) {
+                root.back-twin = false;
+                return accept;
+            }
+            return reject;
+        }
+        return reject;
+    }
+
+    VerticalLayout {
+        // The tab's content: its root while the stack is empty, the top page above it.
+        // Pages decide their own full-bleed later (07 §3.4's artwork headers); the
+        // placeholder pages take the insets as padding.
+        //
+        // The content yields first when the window is short (a phone in landscape is
+        // around 400 dp tall): min-height 0 lets it shrink into whatever is left above
+        // the mini player and the tab bar instead of pushing them off the screen, and
+        // the clip keeps a page that does not fit from painting over them. Real pages
+        // (tasks 12-17) scroll their own content.
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0;
+            clip: true;
+
+            VerticalLayout {
+                padding-left: root.safe-left;
+                padding-right: root.safe-right;
+
+                // Home is the real page from task 11 on: the feed the bridge maps from
+                // `Resp::Home`, with the probes of tasks 05-10 still at its foot in debug
+                // builds. The other three tabs keep the placeholder until their tasks
+                // (12-17) bring their own pages.
+                if Nav.stack-depth == 0 && Nav.current-tab == 0: HomePage {
+                    vertical-stretch: 1;
+                    safe-top: root.safe-top;
+                    debug-controls: root.debug-controls;
+                    share-log-label: root.share-log-label;
+                    theme-next-label: root.theme-next-label;
+                    theme-name-label: root.theme-name-label;
+                    mode-name-label: root.mode-name-label;
+                    components-label: Nav.components-label;
+
+                    share-log => {
+                        root.share-log();
+                    }
+                    theme-next => {
+                        root.theme-next();
+                    }
+                    mode-toggle => {
+                        root.mode-toggle();
+                    }
+                    open-gallery => {
+                        root.open-gallery();
+                    }
+                }
+                // Task 13: the Explore tab is now a real page — the catalogues plus the
+                // mood groups that open their own pages.
+                if Nav.stack-depth == 0 && Nav.current-tab == 1: ExplorePage {
+                    vertical-stretch: 1;
+                    safe-top: root.safe-top;
+                }
+                if Nav.stack-depth == 0 && Nav.current-tab != 0 && Nav.current-tab != 1: TabRootPlaceholder {
+                    title: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][Nav.current-tab];
+                    open-label: Nav.open-page-label;
+                    safe-top: root.safe-top;
+                }
+                // Task 10's debug gallery is a page of its own, so Back closes it with
+                // the same path as any other page (09's stack). Release never pushes it.
+                if Nav.stack-depth > 0 && Nav.top-kind == 1: ComponentGallery {
+                    safe-top: root.safe-top;
+                }
+                // Task 11's virtualised list (the 5,000-row probe today, the album,
+                // playlist and Library lists from tasks 15-16).
+                if Nav.stack-depth > 0 && Nav.top-kind == 2: TrackListPage {
+                    vertical-stretch: 1;
+                    safe-top: root.safe-top;
+                    title: Home.list-title;
+                    menu-label: Home.menu-label;
+                }
+                // Task 13's mood page, a category opened from Explore. It draws its own
+                // title and shelves; Back pops it through the shell's one path.
+                if Nav.stack-depth > 0 && Nav.top-kind == 3: MoodPage {
+                    vertical-stretch: 1;
+                    safe-top: root.safe-top;
+                }
+                if Nav.stack-depth > 0 && Nav.top-kind != 1 && Nav.top-kind != 2 && Nav.top-kind != 3: PushedPagePlaceholder {
+                    title: Nav.top-title;
+                    depth-label: Nav.depth-label;
+                    open-label: Nav.open-page-label;
+                    close-label: Nav.close-page-label;
+                    safe-top: root.safe-top;
+                }
+            }
+        }
+
+        // The mini player's slot (07 §9: the TabBar's four tabs, the mini player above
+        // them): the floating pill of the Refine identity, now from the component
+        // library. Playback arrives with tasks 18-20; until then it only exists in
+        // debug, with the placeholder title and no callbacks wired.
+        if root.debug-controls: Rectangle {
+            height: 68px;
+            accessible-role: none;
+
+            MiniPlayer {
+                y: 4px;
+                x: root.safe-left + Palette.spacing-unit * 3;
+                width: parent.width - root.safe-left - root.safe-right - 2 * Palette.spacing-unit * 3;
+                height: parent.height - 12px;
+                state: ComponentState.normal;
+                title: Nav.mini-player-label;
+                artist: "";
+                playing: false;
+                play-label: Nav.play-label;
+                pause-label: Nav.pause-label;
+                next-label: Nav.next-label;
+            }
+        }
+
+        TabBar {
+            labels: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label];
+            selected: Nav.current-tab;
+            safe-bottom: root.safe-bottom;
+            safe-left: root.safe-left;
+            safe-right: root.safe-right;
+            tab-clicked(idx) => {
+                Nav.tab-clicked(idx);
+            }
+        }
+    }
+}

@@ -1,0 +1,25 @@
+//! Android-only platform glue. The desktop never compiles any of this tree: it is
+//! declared with `#[cfg(target_os = "android")]` in `lib.rs`, and the `bestrs-android`
+//! crate reaches it as `ytm_rs::android::…` (02 §1).
+//!
+//! `platform` holds what the system hands Rust over JNI: the app's folders (03), the UI
+//! configuration the token system needs (08), the wake lock and the network (06-07).
+//! `diagnostics` holds the log, the panic files and the share sheet (05). `controller`
+//! holds the shell's navigation state (09) and the `Req`/`Resp` bridge with Home (11);
+//! `images` is the artwork pipeline and the precomputed blur (11).
+
+pub mod diagnostics;
+pub mod platform;
+
+/// The token catalogue (task 08). The file lives in `src/android/` but is declared in
+/// `lib.rs` for the host too, so its tests run in `cargo test`; this re-export keeps the
+/// `android::theme` path the rest of the port uses.
+pub use crate::android_theme as theme;
+/// The shell's navigation state (task 09), declared the same way for the same reason.
+pub use crate::android_controller as controller;
+/// The component library's strings (task 10): every visible label the gallery and the
+/// shell's mini player show, through tr!.
+pub use crate::android_components as components;
+/// The artwork pipeline (task 11): download, decode at screen size, memory and disk
+/// cache, and the precomputed blur of 07 §3.
+pub use crate::android_images as images;

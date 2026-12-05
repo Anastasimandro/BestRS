@@ -1,0 +1,39 @@
+// The type roles (07 §2.3), on the bundled Inter. Sizes multiply the system's
+// `fontScale`, which Rust reads once over JNI at startup (no per-frame JNI, 02 §4);
+// the screen's density is Slint's own scale factor and needs nothing here. The table's
+// "Bold" is served by the ExtraBold cut: the bundled Inter set has no 700, and 800 is
+// the heavier neighbour. CJK and other scripts Slint falls back to the system font for
+// (07 §2.3): these five cuts only carry Latin and Cyrillic.
+//
+// Importing the .ttf files is what embeds them in the binary; the family name Inter
+// comes from the fonts themselves.
+
+import "../../../assets/fonts/Inter-Light.ttf";
+import "../../../assets/fonts/Inter-Regular.ttf";
+import "../../../assets/fonts/Inter-Medium.ttf";
+import "../../../assets/fonts/Inter-SemiBold.ttf";
+import "../../../assets/fonts/Inter-ExtraBold.ttf";
+
+export global Typography {
+    // The system's text scale (Configuration.fontScale), set by Rust at startup.
+    in-out property <float> font-scale: 1.0;
+
+    out property <string> family: "Inter";
+
+    out property <length> large-title: 34px * font-scale;
+    out property <int> large-title-weight: 800;
+    out property <length> title: 22px * font-scale;
+    out property <int> title-weight: 600;
+    out property <length> section-header: 20px * font-scale;
+    out property <int> section-header-weight: 800;
+    out property <length> body: 17px * font-scale;
+    out property <int> body-weight: 400;
+    out property <length> callout: 16px * font-scale;
+    out property <int> callout-weight: 400;
+    out property <length> subhead: 15px * font-scale;
+    out property <int> subhead-weight: 400;
+    out property <length> footnote: 13px * font-scale;
+    out property <int> footnote-weight: 400;
+    out property <length> caption: 11px * font-scale;
+    out property <int> caption-weight: 400;
+}

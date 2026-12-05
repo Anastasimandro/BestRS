@@ -1,0 +1,124 @@
+// The four-tab bar (07 §9). Four cells of 56 dp, each above the 48 dp floor, with the
+// icon and caption drawn from the tokens. The bar's surface reaches the screen edge;
+// only the cells respect the side insets, so a landscape cutout never sits on a label.
+//
+// Labels are in-properties (Rust fills them with tr!); the selected tab's tint and the
+// hairline are the only decorations, as the identity asks for almost invisible chrome.
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { ComponentState } from "types.slint";
+import { Glyph } from "common.slint";
+
+component TabButton inherits Rectangle {
+    in property <string> label;
+    in property <int> index;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    in property <bool> highlighted: false;
+    callback opened(int);
+
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-checked: root.selected;
+    accessible-enabled: root.enabled;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: Palette.control-fill;
+        opacity: touch.pressed || root.highlighted ? 1.0 : 0.0;
+        animate opacity { duration: 120ms; }
+    }
+
+    Glyph {
+        x: (parent.width - self.width) / 2;
+        y: 10px;
+        kind: 6 + root.index;
+        tint: root.selected ? Palette.accent : Palette.text-secondary;
+    }
+
+    Text {
+        x: 0;
+        width: 100%;
+        y: 38px;
+        height: 16px;
+        text: root.label;
+        color: root.selected ? Palette.accent : Palette.text-secondary;
+        font-size: Typography.caption;
+        font-weight: Typography.caption-weight;
+        horizontal-alignment: center;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.opened(root.index);
+        }
+    }
+}
+
+export component TabBar inherits Rectangle {
+    in property <[string]> labels: ["", "", "", ""];
+    in property <int> selected: 0;
+    in property <ComponentState> state: ComponentState.normal;
+    in property <length> safe-bottom: 0px;
+    in property <length> safe-left: 0px;
+    in property <length> safe-right: 0px;
+    callback tab-clicked(int);
+
+    height: 56px + root.safe-bottom;
+    background: Palette.background;
+    opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
+    accessible-role: tab-list;
+
+    property <bool> pulse: false;
+    Timer {
+        interval: 900ms;
+        running: root.state == ComponentState.loading;
+        triggered => {
+            root.pulse = !root.pulse;
+        }
+    }
+
+    Rectangle {
+        y: 0;
+        width: 100%;
+        height: 1px;
+        background: Palette.separator;
+        visible: root.state == ComponentState.normal || root.state == ComponentState.pressed;
+    }
+
+    if root.state == ComponentState.loading: Rectangle {
+        y: 0;
+        width: 100%;
+        height: 2px;
+        background: Palette.accent;
+        opacity: root.pulse ? 0.4 : 1.0;
+    }
+
+    if root.state == ComponentState.error: Rectangle {
+        y: 0;
+        width: 100%;
+        height: 2px;
+        background: Palette.accent;
+    }
+
+    for i in 4: TabButton {
+        x: root.safe-left + (parent.width - root.safe-left - root.safe-right) * i / 4;
+        width: (parent.width - root.safe-left - root.safe-right) / 4;
+        y: 0;
+        height: 56px;
+        label: root.labels[i];
+        index: i;
+        selected: root.selected == i;
+        enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+        highlighted: root.state == ComponentState.pressed && root.selected == i;
+        opened(idx) => {
+            root.tab-clicked(idx);
+        }
+    }
+}

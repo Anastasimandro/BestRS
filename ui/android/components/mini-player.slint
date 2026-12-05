@@ -1,0 +1,146 @@
+// The floating mini player (07 §9): artwork, title, play/pause and next, in the
+// liquid-glass pill that sits above the tab bar. Playback arrives with tasks 18-20; this
+// component is the surface those tasks will drive, with the five states already in
+// place so a failed or buffering track has something honest to show.
+//
+// The open area is a button of its own (it will push Now Playing in task 20), while the
+// two controls keep their 48 dp targets and their own labels for TalkBack.
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { ComponentState } from "types.slint";
+import { IconButton } from "common.slint";
+
+export component MiniPlayer inherits Rectangle {
+    in property <ComponentState> state: ComponentState.normal;
+    in property <image> artwork;
+    in property <string> title;
+    in property <string> artist;
+    in property <bool> playing: false;
+    in property <string> play-label;
+    in property <string> pause-label;
+    in property <string> next-label;
+    callback open();
+    callback toggle-play();
+    callback next();
+
+    height: 64px;
+    border-radius: Palette.radius-xl;
+    background: Palette.surface-elevated;
+    opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    property <bool> pulse: false;
+    Timer {
+        interval: 900ms;
+        running: root.state == ComponentState.loading;
+        triggered => {
+            root.pulse = !root.pulse;
+        }
+    }
+
+    // Press feedback for the open area. The buttons are painted after it, so their own
+    // touches still win; a tap on the artwork or the text opens Now Playing.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        border-radius: Palette.radius-xl;
+        background: Palette.control-fill;
+        opacity: open-touch.pressed || root.state == ComponentState.pressed ? 0.5 : 0.0;
+        animate opacity { duration: 120ms; }
+    }
+
+    if root.state == ComponentState.error: Rectangle {
+        x: 0;
+        y: parent.height - 2px;
+        width: 100%;
+        height: 2px;
+        background: Palette.accent;
+    }
+
+    if root.state == ComponentState.loading: Rectangle {
+        x: 0;
+        y: parent.height - 2px;
+        width: 100%;
+        height: 2px;
+        background: Palette.accent;
+        opacity: root.pulse ? 0.4 : 1.0;
+    }
+
+    open-touch := TouchArea {
+        enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+        clicked => {
+            root.open();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: Palette.radius-m;
+            background: Palette.control-fill;
+            cross-axis-self-alignment: center;
+
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.artwork;
+                image-fit: cover;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: Palette.text-primary;
+                font-size: Typography.subhead;
+                font-weight: 600;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+
+            Text {
+                text: root.artist;
+                color: Palette.text-secondary;
+                font-size: Typography.caption;
+                font-weight: Typography.caption-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+
+        IconButton {
+            kind: root.playing ? 1 : 0;
+            label: root.playing ? root.pause-label : root.play-label;
+            enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+            accent: true;
+            clicked => {
+                root.toggle-play();
+            }
+        }
+
+        IconButton {
+            kind: 2;
+            label: root.next-label;
+            enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+            clicked => {
+                root.next();
+            }
+        }
+    }
+
+    accessible-description: root.artist;
+}

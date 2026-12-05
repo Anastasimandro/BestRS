@@ -1,4 +1,4 @@
-//! Solves the challenges on signed-in stream URLs (the `sig` signature and the `n`
+﻿//! Solves the challenges on signed-in stream URLs (the `sig` signature and the `n`
 //! throttling parameter) with yt-dlp's EJS solver, run in an embedded QuickJS, so no
 //! Node or yt-dlp process is involved.
 //!
@@ -6,23 +6,41 @@
 //! with its compiled bytecode (source and debug info stripped). Loading that takes a
 //! fraction of parsing the 4 MB script, so the worker thread can exit soon after each
 //! burst of solves and give QuickJS's ~20 MB back instead of holding it all session.
+//!
+//! Android gets no engine (building QuickJS on the NDK is v2 work â€” plan 04): the
+//! `Solver` below answers that it is never ready, so the signed-in web player's stream
+//! paths stand down and playback goes through the anonymous client. PO tokens arrive
+//! with task 18, following BitChord's `data/innertube/potoken/`.
 
-use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
+use std::path::PathBuf;
+#[cfg(not(target_os = "android"))]
+use std::path::Path;
+#[cfg(not(target_os = "android"))]
 use std::sync::Mutex;
+#[cfg(not(target_os = "android"))]
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
 use crossbeam_channel::{RecvTimeoutError, Sender};
+#[cfg(not(target_os = "android"))]
 use rquickjs::{Context, Runtime, qjs};
+#[cfg(not(target_os = "android"))]
 use tokio::sync::oneshot;
 
 /// yt-dlp/ejs 0.8.0 (Unlicense; bundles meriyah, ISC, and astring, MIT).
+#[cfg(not(target_os = "android"))]
 const LIB: &str = include_str!("../assets/ejs/yt.solver.lib.min.js");
+#[cfg(not(target_os = "android"))]
 const CORE: &str = include_str!("../assets/ejs/yt.solver.core.min.js");
 /// A song's resolve and the next one's prefetch solve within seconds of each other.
+#[cfg(not(target_os = "android"))]
 const IDLE: Duration = Duration::from_secs(20);
 /// YouTube rolls out new player versions every few days.
+#[cfg(not(target_os = "android"))]
 const PLAYER_TTL: Duration = Duration::from_secs(3600);
 /// Far longer than preparing a player or a solve takes, even on a slow machine.
+#[cfg(not(target_os = "android"))]
 const JS_LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
@@ -31,13 +49,16 @@ pub struct Player {
     pub sts: u32,
 }
 
+#[cfg(not(target_os = "android"))]
 type Reply<T> = oneshot::Sender<anyhow::Result<T>>;
 
+#[cfg(not(target_os = "android"))]
 enum Job {
     Preprocess { base: String, reply: Reply<String> },
     Solve { path: PathBuf, n: Option<String>, sig: Option<String>, reply: Reply<(Option<String>, Option<String>)> },
 }
 
+#[cfg(not(target_os = "android"))]
 pub struct Solver {
     dir: PathBuf,
     worker: Mutex<Option<Sender<Job>>>,
@@ -47,6 +68,7 @@ pub struct Solver {
     failed: Mutex<Option<Instant>>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Solver {
     pub fn new(data_dir: &Path) -> Self {
         Self { dir: data_dir.join("ejs"), worker: Mutex::new(None), player: tokio::sync::Mutex::new(None), failed: Mutex::new(None) }
@@ -168,6 +190,7 @@ impl Solver {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn js_err(ctx: &rquickjs::Ctx, e: rquickjs::Error) -> anyhow::Error {
     if matches!(e, rquickjs::Error::Exception) {
         let ex = ctx.catch();
@@ -180,12 +203,14 @@ fn js_err(ctx: &rquickjs::Ctx, e: rquickjs::Error) -> anyhow::Error {
 
 /// Stop what `rt` runs from now on after `JS_LIMIT`: YouTube's script hanging would
 /// otherwise hold up every song's solve for good.
+#[cfg(not(target_os = "android"))]
 fn watchdog(rt: &Runtime) {
     let deadline = Instant::now() + JS_LIMIT;
     rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
 }
 
 /// Parse the player and extract its solver functions into a standalone script.
+#[cfg(not(target_os = "android"))]
 fn preprocess(base: &str) -> anyhow::Result<String> {
     let rt = Runtime::new()?;
     rt.set_max_stack_size(64 << 20);
@@ -200,6 +225,7 @@ fn preprocess(base: &str) -> anyhow::Result<String> {
     })
 }
 
+#[cfg(not(target_os = "android"))]
 fn load(path: &Path) -> anyhow::Result<(Runtime, Context)> {
     let t = std::time::Instant::now();
     let rt = Runtime::new()?;
@@ -222,6 +248,7 @@ fn load(path: &Path) -> anyhow::Result<(Runtime, Context)> {
 
 /// Compile the preprocessed solver (a function body that fills `_result`) to bytecode
 /// that defines the global `_r`.
+#[cfg(not(target_os = "android"))]
 fn compile(pre: &str) -> anyhow::Result<Vec<u8>> {
     let rt = Runtime::new()?;
     rt.set_max_stack_size(64 << 20);
@@ -248,6 +275,7 @@ fn compile(pre: &str) -> anyhow::Result<Vec<u8>> {
 }
 
 /// Run bytecode from `compile` in `ctx`.
+#[cfg(not(target_os = "android"))]
 fn run_bytecode(ctx: &rquickjs::Ctx, bc: &[u8]) -> anyhow::Result<()> {
     unsafe {
         let c = ctx.as_raw().as_ptr();
@@ -265,6 +293,7 @@ fn run_bytecode(ctx: &rquickjs::Ctx, bc: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 fn solve(ctx: &Context, n: Option<String>, sig: Option<String>) -> anyhow::Result<(Option<String>, Option<String>)> {
     ctx.with(|ctx| {
         let run = |kind: &str, input: Option<String>| -> anyhow::Result<Option<String>> {
@@ -278,6 +307,7 @@ fn solve(ctx: &Context, n: Option<String>, sig: Option<String>) -> anyhow::Resul
 }
 
 /// `player\/5203c085\/` in iframe_api's script.
+#[cfg(not(target_os = "android"))]
 fn player_id(iframe: &str) -> Option<String> {
     iframe.match_indices("player").find_map(|(i, _)| {
         let rest = iframe[i + 6..].trim_start_matches(['\\', '/']);
@@ -287,6 +317,7 @@ fn player_id(iframe: &str) -> Option<String> {
 }
 
 /// `signatureTimestamp:20732` (or `sts:20732`) in the player script.
+#[cfg(not(target_os = "android"))]
 fn signature_timestamp(base: &str) -> Option<u32> {
     ["signatureTimestamp", "sts"].iter().find_map(|key| {
         base.match_indices(key).find_map(|(i, _)| {
@@ -308,3 +339,47 @@ mod tests {
         assert_eq!(signature_timestamp("sts:123,sts:20733"), Some(20733));
     }
 }
+
+// Android: no engine, on purpose. Every answer says so, and `ready` is always false, so
+// the backend's web-player paths (and webmusic's challenge solving) stand down on their
+// own instead of failing mid-song. Nothing here pretends to work.
+#[cfg(target_os = "android")]
+mod android {
+    use std::path::Path;
+
+    use super::Player;
+
+    pub struct Solver;
+
+    const WHY: &str = "the challenge solver isn't built on Android yet (PO tokens: task 18)";
+
+    impl Solver {
+        pub fn new(_: &Path) -> Self {
+            Solver
+        }
+
+        pub async fn player(&self, _: &reqwest::Client) -> anyhow::Result<Player> {
+            anyhow::bail!("{WHY}")
+        }
+
+        pub fn ready(&self) -> bool {
+            false
+        }
+
+        pub async fn warm(&self, _: &reqwest::Client) -> anyhow::Result<()> {
+            anyhow::bail!("{WHY}")
+        }
+
+        pub async fn solve(
+            &self,
+            _: &Player,
+            _: Option<String>,
+            _: Option<String>,
+        ) -> anyhow::Result<(Option<String>, Option<String>)> {
+            anyhow::bail!("{WHY}")
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use android::Solver;

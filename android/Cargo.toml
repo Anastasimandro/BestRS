@@ -1,0 +1,34 @@
+[package]
+name = "bestrs-android"
+version = "2.0.2"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+name = "bestrs_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+# The shared library: this cdylib is its Android shell (02 §1). From task 03 on the
+# .so contains the core, and android_main wires it up piece by piece per roadmap task.
+# (The import name stays ytm_rs: that is the lib target's name.)
+ytm-rs = { path = ".." }
+
+# Android-only dependencies. The desktop graph never sees Slint, Skia or the Android
+# activity glue because this crate is not a default workspace member.
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "backend-android-activity-06",
+    "renderer-skia-opengl",
+    "compat-1-2",
+    "accessibility",
+] }
+# android-activity (pulled in by Slint) initializes ndk-context before android_main,
+# so this crate does not depend on ndk-context directly. Logging lives in the shared
+# library (src/android/diagnostics.rs) from task 05 on, so android_logger is not here.
+log = "0.4"
+
+[build-dependencies]
+slint-build = "1.19.1"
