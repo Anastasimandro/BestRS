@@ -133,18 +133,18 @@ component ToggleSwitch inherits Rectangle {
 
 // A boolean setting: tapping anywhere on the row flips it, as the platform expects.
 component ToggleRow inherits Rectangle {
-    in property <SettingToggle> row;
+    in property <SettingToggle> setting;
     callback toggled();
 
     height: inner.preferred-height;
-    min-height: 56px;
     accessible-role: checkbox;
-    accessible-label: row.title;
-    accessible-description: row.detail;
+    accessible-label: setting.title;
+    accessible-description: setting.detail;
     accessible-checkable: true;
-    accessible-checked: row.on;
+    accessible-checked: setting.on;
 
     inner := HorizontalLayout {
+        min-height: 56px;
         padding-left: Palette.spacing-unit * 4;
         padding-right: Palette.spacing-unit * 4;
         padding-top: Palette.spacing-unit * 3;
@@ -157,7 +157,7 @@ component ToggleRow inherits Rectangle {
             spacing: 2px;
 
             Text {
-                text: row.title;
+                text: setting.title;
                 color: Palette.text-primary;
                 font-size: Typography.body;
                 font-weight: Typography.body-weight;
@@ -165,7 +165,7 @@ component ToggleRow inherits Rectangle {
             }
 
             Text {
-                text: row.detail;
+                text: setting.detail;
                 color: Palette.text-secondary;
                 font-size: Typography.footnote;
                 font-weight: Typography.footnote-weight;
@@ -174,7 +174,7 @@ component ToggleRow inherits Rectangle {
         }
 
         ToggleSwitch {
-            on: row.on;
+            on: setting.on;
             cross-axis-self-alignment: center;
         }
     }
@@ -194,12 +194,12 @@ component ValueRow inherits Rectangle {
     callback clicked();
 
     height: inner.preferred-height;
-    min-height: 56px;
     accessible-role: button;
     accessible-label: title;
     accessible-description: detail;
 
     inner := HorizontalLayout {
+        min-height: 56px;
         padding-left: Palette.spacing-unit * 4;
         padding-right: Palette.spacing-unit * 4;
         padding-top: Palette.spacing-unit * 3;
@@ -251,13 +251,13 @@ component ThemeRow inherits Rectangle {
     callback clicked();
 
     height: inner.preferred-height;
-    min-height: 48px;
     accessible-role: checkbox;
     accessible-label: title;
     accessible-checkable: true;
     accessible-checked: root.selected;
 
     inner := HorizontalLayout {
+        min-height: 48px;
         padding-left: Palette.spacing-unit * 4;
         padding-right: Palette.spacing-unit * 4;
         spacing: Palette.spacing-unit * 3;
@@ -415,7 +415,7 @@ export component SettingsPage inherits Rectangle {
                 text: Settings.playback-label;
             }
             for item[i] in Settings.playback-toggles: ToggleRow {
-                row: item;
+                setting: item;
                 toggled => {
                     Settings.toggle(item.key);
                 }
@@ -428,7 +428,7 @@ export component SettingsPage inherits Rectangle {
                 text: Settings.quality-label;
             }
             for item[i] in Settings.quality-toggles: ToggleRow {
-                row: item;
+                setting: item;
                 toggled => {
                     Settings.toggle(item.key);
                 }
@@ -441,7 +441,7 @@ export component SettingsPage inherits Rectangle {
                 text: Settings.downloads-label;
             }
             for item[i] in Settings.download-toggles: ToggleRow {
-                row: item;
+                setting: item;
                 toggled => {
                     Settings.toggle(item.key);
                 }
