@@ -41,6 +41,9 @@ pub enum Page {
     /// Task 15's artist page. Like the collection, it draws its own header, so the shell
     /// shows the artist body for this kind.
     Artist(String),
+    /// Task 17's Settings page. Opened from the Library's gear; Back pops it like any
+    /// other page.
+    Settings,
 }
 
 /// The tabs and their stacks. Kept alive for the window's lifetime by the callbacks that
@@ -82,12 +85,15 @@ impl Navigator {
             Page::Mood(_) => None,
             // The album, playlist and artist pages draw their own headers (task 15).
             Page::Collection(_) | Page::Artist(_) => None,
+            // The Settings page draws its own title (task 17).
+            Page::Settings => None,
         })
     }
 
     /// Which kind of page is on top (0 the detail placeholder, 1 the gallery, 2 the
-    /// track list, 3 the mood page, 4 an album/playlist, 5 an artist). The shell picks
-    /// its page body from this; an empty stack is 0 and is not drawn.
+    /// track list, 3 the mood page, 4 an album/playlist, 5 an artist, 6 the Settings
+    /// page). The shell picks its page body from this; an empty stack is 0 and is not
+    /// drawn.
     pub fn top_kind(&self) -> i32 {
         match self.stacks.borrow()[self.tab.get()].last() {
             None | Some(Page::Detail) => 0,
@@ -96,6 +102,7 @@ impl Navigator {
             Some(Page::Mood(_)) => 3,
             Some(Page::Collection(_)) => 4,
             Some(Page::Artist(_)) => 5,
+            Some(Page::Settings) => 6,
         }
     }
 
@@ -138,6 +145,12 @@ impl Navigator {
     /// Puts an artist page (task 15) on top of the current tab's stack.
     pub fn push_artist(&self, id: String) {
         self.stacks.borrow_mut()[self.tab.get()].push(Page::Artist(id));
+    }
+
+    /// Puts the Settings page (task 17) on top of the current tab's stack. Opened from
+    /// the Library's gear; Back pops it through the same path as any other page.
+    pub fn push_settings(&self) {
+        self.stacks.borrow_mut()[self.tab.get()].push(Page::Settings);
     }
 
     /// Pops the current tab's top page. False when that stack is already at its root,
@@ -2735,6 +2748,12 @@ impl Controller {
         self.feed.borrow().view.clone()
     }
 
+    /// Whether an account is signed in (`Resp::LoggedIn`). The Settings page's account
+    /// row reads it (task 17).
+    pub fn signed_in(&self) -> bool {
+        self.logged_in.get()
+    }
+
     pub fn list(&self) -> Vec<HomeRowView> {
         self.list.borrow().clone()
     }
@@ -2835,6 +2854,16 @@ mod tests {
         assert_eq!(nav.top_kind(), 2, "the stress list is the top page");
         assert!(nav.top_title().is_some());
         assert!(nav.pop(), "Back closes the list");
+    }
+
+    #[test]
+    fn settings_is_its_own_page_kind() {
+        let nav = Navigator::new();
+        nav.push_settings();
+        assert_eq!(nav.top_kind(), 6, "the Settings page is the top page");
+        assert_eq!(nav.top_title(), None, "the page draws its own title");
+        assert!(nav.pop(), "Back closes Settings");
+        assert_eq!(nav.top_kind(), 0);
     }
 
     fn thumb() -> Thumb {

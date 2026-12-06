@@ -6,6 +6,9 @@
          `garnet`, the cached-app freezer otherwise suspends the process minutes into a
          screen-locked playback. The playback service (task 22) keeps holding one. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Settings › Battery offers the system's exclusion screen (task 17, 10 §5): the
+         direct request needs this permission. Sideloaded in v1, so no Play policy. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- enableOnBackInvokedCallback: from Android 13 the system only calls the app's
          OnBackInvokedCallback (i-slint-backend-android-activity registers one) when the

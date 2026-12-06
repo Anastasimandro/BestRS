@@ -35,6 +35,12 @@ pub mod android_controller;
 #[cfg(any(target_os = "android", test))]
 #[path = "android/components.rs"]
 pub mod android_components;
+/// Android's settings (task 17): the persisted choices and the one file they live in.
+/// Pure data (serde and paths, no JNI and no Slint), so the host compiles it too and its
+/// tests run in `cargo test`; `src/android/mod.rs` re-exports it as `android::settings`.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/settings.rs"]
+pub mod android_settings;
 /// The Android artwork pipeline (task 11): download, decode at screen size, memory and
 /// disk cache, and the precomputed blur of 07 §3. Like the controller it keeps Slint out
 /// of its types (it returns RGBA), so the pure half compiles for the host and is tested

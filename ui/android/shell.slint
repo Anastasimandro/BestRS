@@ -9,6 +9,7 @@ import { ExplorePage, MoodPage } from "explore.slint";
 import { SearchPage } from "search.slint";
 import { CollectionPage, ArtistPage } from "collection.slint";
 import { LibraryPage } from "library.slint";
+import { SettingsPage } from "settings.slint";
 
 // The mini player is components/mini-player.slint from task 10 on: the same pill the
 // gallery exercises, so the shell's debug slot is the real surface playback will drive
@@ -220,7 +221,14 @@ export component Shell inherits FocusScope {
                     vertical-stretch: 1;
                     safe-top: root.safe-top;
                 }
-                if Nav.stack-depth > 0 && Nav.top-kind != 1 && Nav.top-kind != 2 && Nav.top-kind != 3 && Nav.top-kind != 4 && Nav.top-kind != 5: PushedPagePlaceholder {
+                // Task 17's Settings: the account, playback, quality, downloads,
+                // appearance, battery, about and licences. It draws its own title, so
+                // the shell adds nothing.
+                if Nav.stack-depth > 0 && Nav.top-kind == 6: SettingsPage {
+                    vertical-stretch: 1;
+                    safe-top: root.safe-top;
+                }
+                if Nav.stack-depth > 0 && Nav.top-kind != 1 && Nav.top-kind != 2 && Nav.top-kind != 3 && Nav.top-kind != 4 && Nav.top-kind != 5 && Nav.top-kind != 6: PushedPagePlaceholder {
                     title: Nav.top-title;
                     depth-label: Nav.depth-label;
                     open-label: Nav.open-page-label;

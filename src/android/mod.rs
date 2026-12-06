@@ -23,3 +23,6 @@ pub use crate::android_components as components;
 /// The artwork pipeline (task 11): download, decode at screen size, memory and disk
 /// cache, and the precomputed blur of 07 §3.
 pub use crate::android_images as images;
+/// The Android settings (task 17): the persisted choices and the one file they live in,
+/// declared in `lib.rs` for the host too so its tests run in the normal suite.
+pub use crate::android_settings as settings;

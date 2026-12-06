@@ -9,6 +9,7 @@
 
 slint::include_modules!();
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -102,13 +103,24 @@ fn android_main(app: slint::android::AndroidApp) {
     // Task 08: the tokens. The system's night mode and text scale are read once over
     // JNI (02 §4, like the folders), the catalogue is the 30 presets of
     // assets/themes/presets embedded in the shared library, and Apple Music is what the
-    // app starts on (07 §2.2). From the first frame the screen is fully themed; a
-    // switch runs through apply_theme below.
+    // app starts on (07 §2.2, D13). From task 17 the chosen theme and mode are loaded
+    // from `filesDir/settings.json`, so the app comes back on what the user picked; from
+    // the first frame the screen is fully themed, and a switch repaints in one frame.
     let (system_dark, font_scale) = ytm_rs::android::platform::ui_configuration();
-    let presets = ytm_rs::android::theme::presets();
-    let start = presets.iter().position(|p| p.id == ytm_rs::android::theme::DEFAULT_ID).unwrap_or(0);
-    apply_theme(&window, &presets[start], system_dark);
+    let settings = Rc::new(RefCell::new(ytm_rs::android::settings::load(ytm_rs::android::platform::data_dir())));
+    apply_theme_from_settings(&window, &settings.borrow(), system_dark);
     window.global::<Typography>().set_font_scale(font_scale);
+
+    // Task 17: the Settings page's fixed strings and its models (the 30 theme names, the
+    // about credits and the licences), read once like every other page's labels. The
+    // live state (the toggles, the selected theme, the account, the battery) is written
+    // by publish_settings at startup and on each change.
+    apply_settings_labels(&window);
+
+    // The battery-exclusion state, refreshed when Settings is opened and when its button
+    // is tapped (never per frame, 02 §4). It starts from a read at startup, before
+    // anything is drawn.
+    let battery_exempt = Rc::new(std::cell::Cell::new(ytm_rs::android::platform::battery_exempt()));
 
     // Task 09: the shell's navigation. The state lives in the controller (02 §2) and
     // these bindings only move it across: a callback mutates the controller and then
@@ -233,6 +245,9 @@ fn android_main(app: slint::android::AndroidApp) {
         library.set_clear_label(labels.clear.into());
         library.set_no_matches_label(labels.no_matches.into());
         library.set_menu_label(labels.menu.into());
+        // The gear that opens Settings (task 17): its accessible label is Settings'
+        // own title, so the two never drift.
+        library.set_settings_label(ytm_rs::android::settings::labels().title.into());
         library.set_debug_seed_label(labels.debug_seed.into());
         library.set_debug_empty_label(labels.debug_empty.into());
         library.set_debug_error_label(labels.debug_error.into());
@@ -767,33 +782,128 @@ fn android_main(app: slint::android::AndroidApp) {
         }
     }
 
+    // Task 17: the Settings page. The live copy is the `settings` Rc above; a change is
+    // saved at once and a theme or mode change re-applies the Palette in the same tap
+    // (07 §7.3). The account and battery state are republished with it.
+    {
+        let weak = window.as_weak();
+        let store = settings.clone();
+        let controller = controller.clone();
+        let battery = battery_exempt.clone();
+        window.global::<Settings>().on_toggle(move |key| {
+            let Some(window) = weak.upgrade() else { return };
+            let saved = {
+                let mut s = store.borrow_mut();
+                if let Some(toggle) = ytm_rs::android::settings::Toggle::from_index(key) {
+                    toggle.flip(&mut s);
+                }
+                save_settings(&s)
+            };
+            publish_settings(&window, &store.borrow(), signed_in(controller.as_ref()), battery.get(), status_message(saved));
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let store = settings.clone();
+        let controller = controller.clone();
+        let battery = battery_exempt.clone();
+        window.global::<Settings>().on_cycle_mode(move || {
+            let Some(window) = weak.upgrade() else { return };
+            let saved = {
+                let mut s = store.borrow_mut();
+                s.mode = ytm_rs::android::settings::next_mode(s.mode);
+                save_settings(&s)
+            };
+            apply_theme_from_settings(&window, &store.borrow(), system_dark);
+            publish_settings(&window, &store.borrow(), signed_in(controller.as_ref()), battery.get(), status_message(saved));
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let store = settings.clone();
+        let controller = controller.clone();
+        let battery = battery_exempt.clone();
+        window.global::<Settings>().on_select_theme(move |index| {
+            let Some(window) = weak.upgrade() else { return };
+            let Some(preset) = usize::try_from(index).ok().and_then(|i| ytm_rs::android::theme::presets().get(i)) else { return };
+            let saved = {
+                let mut s = store.borrow_mut();
+                s.theme_id = preset.id.clone();
+                save_settings(&s)
+            };
+            apply_theme_from_settings(&window, &store.borrow(), system_dark);
+            publish_settings(&window, &store.borrow(), signed_in(controller.as_ref()), battery.get(), status_message(saved));
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let store = settings.clone();
+        let controller = controller.clone();
+        let battery = battery_exempt.clone();
+        window.global::<Settings>().on_open_battery(move || {
+            ytm_rs::android::platform::open_battery_settings();
+            // Re-read on the way out: the screen that just opened is where the user
+            // grants the exemption, so the status reflects the phone, not a guess.
+            battery.set(ytm_rs::android::platform::battery_exempt());
+            if let Some(window) = weak.upgrade() {
+                publish_settings(&window, &store.borrow(), signed_in(controller.as_ref()), battery.get(), "");
+            }
+        });
+    }
+    window.global::<Settings>().on_sign_in(|| {
+        log::info!("android controller: sign in tapped; the login activity is task 23");
+    });
+    {
+        // The Library's gear opens Settings (task 17). The battery state is refreshed on
+        // the way in, because the user may have changed it in the system UI since launch.
+        let nav = nav.clone();
+        let weak = window.as_weak();
+        let store = settings.clone();
+        let controller = controller.clone();
+        let battery = battery_exempt.clone();
+        window.global::<Library>().on_open_settings(move || {
+            nav.push_settings();
+            battery.set(ytm_rs::android::platform::battery_exempt());
+            if let Some(window) = weak.upgrade() {
+                publish_nav(&nav, &window.global::<Nav>());
+                publish_settings(&window, &store.borrow(), signed_in(controller.as_ref()), battery.get(), "");
+            }
+        });
+    }
+    // The page has its state before it is first opened.
+    publish_settings(&window, &settings.borrow(), signed_in(controller.as_ref()), battery_exempt.get(), "");
+
     // Task 08's on-device proof, debug builds only (the same idea as tasks 04-07): the
-    // switcher on the screen cycles the preset list and flips light/dark, so a theme
-    // switch is seen live while there is no Settings screen yet (07 §7.3). Release
-    // builds never lay the switcher out and never wire it.
+    // switcher on the screen cycles the preset list and the mode. From task 17 it drives
+    // the same persisted settings the Settings page does, so the two never disagree.
+    // Release builds never lay the switcher out and never wire it.
     #[cfg(debug_assertions)]
     {
-        // The picked preset and the mode, UI-thread only, so a Cell is enough. Each
-        // callback gets its own clone taken straight from `selection`, which itself
-        // never moves.
-        let selection = std::rc::Rc::new(std::cell::Cell::new((start, system_dark)));
         window.set_debug_controls(true);
         let weak = window.as_weak();
-        let next_selection = selection.clone();
+        let switcher = settings.clone();
         window.on_theme_next(move || {
             let Some(window) = weak.upgrade() else { return };
-            let (index, dark) = next_selection.get();
-            let index = (index + 1) % ytm_rs::android::theme::presets().len();
-            next_selection.set((index, dark));
-            apply_theme(&window, &ytm_rs::android::theme::presets()[index], dark);
+            let presets = ytm_rs::android::theme::presets();
+            let current = presets.iter().position(|p| p.id == switcher.borrow().theme_id).unwrap_or(0);
+            let next = (current + 1) % presets.len();
+            {
+                let mut s = switcher.borrow_mut();
+                s.theme_id = presets[next].id.clone();
+                save_settings(&s);
+            }
+            apply_theme_from_settings(&window, &switcher.borrow(), system_dark);
         });
         let weak = window.as_weak();
-        let mode_selection = selection.clone();
+        let switcher = settings.clone();
         window.on_mode_toggle(move || {
             let Some(window) = weak.upgrade() else { return };
-            let (index, dark) = mode_selection.get();
-            mode_selection.set((index, !dark));
-            apply_theme(&window, &ytm_rs::android::theme::presets()[index], !dark);
+            {
+                let mut s = switcher.borrow_mut();
+                s.mode = ytm_rs::android::settings::next_mode(s.mode);
+                save_settings(&s);
+            }
+            apply_theme_from_settings(&window, &switcher.borrow(), system_dark);
         });
     }
 
@@ -803,6 +913,8 @@ fn android_main(app: slint::android::AndroidApp) {
     // Kept in a local so the timer lives for the whole event loop.
     let _frame_timer = if let (Some(controller), Some(images)) = (controller, images) {
         let weak = window.as_weak();
+        let settings_store = settings.clone();
+        let battery = battery_exempt.clone();
         let timer = slint::Timer::default();
         // Artwork arrives in bursts (six downloads at a time). Republishing the Home
         // model per picture would replace the shelves under the finger, so a burst is
@@ -831,6 +943,9 @@ fn android_main(app: slint::android::AndroidApp) {
                     publish_collection(&window, &controller, &images);
                     publish_artist(&window, &controller, &images);
                     publish_library(&window, &controller, &images);
+                    // The account row of Settings follows `Resp::LoggedIn`; this keeps it
+                    // in step with the rest of the UI.
+                    publish_settings(&window, &settings_store.borrow(), signed_in(Some(&controller)), battery.get(), "");
                 }
             }
         });
@@ -884,6 +999,122 @@ fn apply_theme(window: &MainWindow, preset: &ytm_rs::android::theme::Preset, dar
     window.set_theme_next_label(next.into());
     window.set_theme_name_label(name.into());
     window.set_mode_name_label(mode.into());
+}
+
+/// Applies the persisted theme and mode (task 17): the preset the settings name (an
+/// unknown id falls back to the default, like the desktop), on the side the mode picks.
+fn apply_theme_from_settings(
+    window: &MainWindow,
+    settings: &ytm_rs::android::settings::Settings,
+    system_dark: bool,
+) {
+    let preset = ytm_rs::android::theme::preset_or_default(&settings.theme_id);
+    apply_theme(window, preset, settings.effective_dark(system_dark));
+}
+
+/// Saves the settings, logging a failure. The caller turns `false` into the page's note
+/// (see [`status_message`]).
+fn save_settings(settings: &ytm_rs::android::settings::Settings) -> bool {
+    match ytm_rs::android::settings::save(ytm_rs::android::platform::data_dir(), settings) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("settings: couldn't save: {e}");
+            false
+        }
+    }
+}
+
+/// The note under the Settings header after a change: empty on success, the failure
+/// string when the file could not be written.
+fn status_message(saved: bool) -> &'static str {
+    if saved { "" } else { ytm_rs::android::settings::labels().save_failed }
+}
+
+/// Whether an account is signed in, for the Settings account row.
+fn signed_in(controller: Option<&Rc<ytm_rs::android::controller::Controller>>) -> bool {
+    controller.is_some_and(|c| c.signed_in())
+}
+
+/// Fills the `Settings` global's fixed strings and its models once, before the window
+/// runs (the theme names, the about credits and the licences). The live state (the
+/// toggles, the selected theme, the account, the battery) is [`publish_settings`]'s job.
+fn apply_settings_labels(window: &MainWindow) {
+    let labels = ytm_rs::android::settings::labels();
+    let g = window.global::<Settings>();
+    g.set_title_label(labels.title.into());
+    g.set_done_label(labels.done.into());
+    g.set_account_label(labels.account.into());
+    g.set_sign_in_label(labels.sign_in.into());
+    g.set_playback_label(labels.playback.into());
+    g.set_quality_label(labels.quality.into());
+    g.set_downloads_label(labels.downloads.into());
+    g.set_appearance_label(labels.appearance.into());
+    g.set_mode_label(labels.mode.into());
+    g.set_mode_detail(labels.mode_detail.into());
+    g.set_theme_label(labels.theme.into());
+    g.set_theme_detail(labels.theme_detail.into());
+    g.set_battery_label(labels.battery.into());
+    g.set_battery_detail(labels.battery_detail.into());
+    g.set_battery_open_label(labels.battery_open.into());
+    g.set_about_label(labels.about.into());
+    g.set_about_tagline(labels.about_tagline.into());
+    g.set_version_label(ytm_rs::android::settings::version_label().into());
+    g.set_licences_label(labels.licences.into());
+    g.set_licences_detail(labels.licences_detail.into());
+
+    let themes: Vec<SharedString> =
+        ytm_rs::android::theme::presets().iter().map(|p| p.name.as_str().into()).collect();
+    g.set_themes(ModelRc::new(VecModel::from(themes)));
+
+    let credits: Vec<CreditItem> = ytm_rs::android::settings::credits()
+        .into_iter()
+        .map(|c| CreditItem { title: c.title.into(), detail: c.detail.into() })
+        .collect();
+    g.set_about_credits(ModelRc::new(VecModel::from(credits)));
+
+    let licences: Vec<LicenceItem> = ytm_rs::android::settings::licences()
+        .into_iter()
+        .map(|l| LicenceItem { name: l.name.into(), licence: l.licence.into() })
+        .collect();
+    g.set_licences(ModelRc::new(VecModel::from(licences)));
+}
+
+/// Writes the live Settings state into the `Settings` global (task 17): the toggle rows,
+/// the selected theme, the mode value and the account and battery lines. Called at
+/// startup, after every change, and by the frame clock when the backend says so.
+fn publish_settings(
+    window: &MainWindow,
+    settings: &ytm_rs::android::settings::Settings,
+    signed_in: bool,
+    battery_exempt: bool,
+    status: &str,
+) {
+    use ytm_rs::android::settings::Toggle;
+
+    let labels = ytm_rs::android::settings::labels();
+    let g = window.global::<Settings>();
+    let toggle_rows = |section: &[Toggle]| -> ModelRc<SettingToggle> {
+        let rows: Vec<SettingToggle> = ytm_rs::android::settings::toggle_views(section, settings)
+            .into_iter()
+            .map(|t| SettingToggle { key: t.key, title: t.title.into(), detail: t.detail.into(), on: t.on })
+            .collect();
+        ModelRc::new(VecModel::from(rows))
+    };
+    g.set_playback_toggles(toggle_rows(&Toggle::PLAYBACK));
+    g.set_quality_toggles(toggle_rows(&Toggle::QUALITY));
+    g.set_download_toggles(toggle_rows(&Toggle::DOWNLOADS));
+
+    g.set_mode_value(ytm_rs::android::settings::mode_label(settings.mode).into());
+    let index = ytm_rs::android::theme::presets().iter().position(|p| p.id == settings.theme_id).unwrap_or(0);
+    g.set_selected_theme(index as i32);
+
+    g.set_signed_in(signed_in);
+    g.set_account_status((if signed_in { labels.signed_in } else { labels.not_signed_in }).into());
+    g.set_account_detail((if signed_in { labels.account_signed_in_detail } else { labels.account_signed_out_detail }).into());
+
+    g.set_battery_exempt(battery_exempt);
+    g.set_battery_status((if battery_exempt { labels.battery_exempt } else { labels.battery_optimized }).into());
+    g.set_status_message(status.into());
 }
 
 /// Fills task 10's `GalleryText` global once, before the window runs. The gallery is a

@@ -592,6 +592,61 @@ pub fn network_self_check(backend: &Backend) {
     }
 }
 
+// --- Battery exclusion (task 17, 10 §5) ---
+
+/// Whether the phone has exempted BestRS from battery optimisation: `true` means the
+/// system should leave the app alone in the background. The Settings page reflects it,
+/// and it is read at startup and each time Settings is opened (a tap), never per frame
+/// (02 §4).
+pub fn battery_exempt() -> bool {
+    let read = with_app(|env, app| {
+        let result = env.call_static_method(
+            jni::jni_str!("io/bestrs/Platform"),
+            jni::jni_str!("isIgnoringBatteryOptimizations"),
+            jni::jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::from(app)],
+        )?;
+        result.z()
+    });
+    match read {
+        Ok(exempt) => exempt,
+        Err(e) => {
+            log::warn!("platform: couldn't ask about battery optimisation: {e:#}");
+            false
+        }
+    }
+}
+
+/// Opens the system's battery-exclusion screen, through the vendor chain in Kotlin
+/// (`Platform.kt`, 10 §5): each vendor's own screen first, then the standard exclusion
+/// request, then the generic battery list. Returns whether an activity took it. Called
+/// from a tap, never per frame.
+pub fn open_battery_settings() -> bool {
+    let opened = with_app(|env, app| {
+        let result = env.call_static_method(
+            jni::jni_str!("io/bestrs/Platform"),
+            jni::jni_str!("openBatterySettings"),
+            jni::jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::from(app)],
+        )?;
+        result.z()
+    });
+    match opened {
+        Ok(true) => {
+            log::info!("platform: the battery settings screen is opening");
+            true
+        }
+        Ok(false) => {
+            log::warn!("platform: no activity took the battery settings intent");
+            false
+        }
+        Err(e) => {
+            log::error!("platform: couldn't open the battery settings screen: {e:#}");
+            false
+        }
+    }
+}
+
 /// The UI configuration the tokens need (task 08): whether the system is in night mode
 /// and the user's text scale, read once over JNI at startup like the folders (02 §5).
 /// No JNI per frame and no read per theme switch (02 §4): the mode is the one the

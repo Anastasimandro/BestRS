@@ -38,6 +38,7 @@ export global Library {
     in property <string> clear-label;
     in property <string> no-matches-label;
     in property <string> menu-label;
+    in property <string> settings-label;
     in property <string> empty-label;
     in property <string> sort-label;
     in property <string> filter-count;
@@ -71,6 +72,7 @@ export global Library {
     callback retry();
     callback card-clicked(int);
     callback row-clicked(int);
+    callback open-settings();
     callback debug-seed();
     callback debug-empty();
     callback debug-error();
@@ -244,11 +246,28 @@ export component LibraryPage inherits Rectangle {
         padding-bottom: Palette.spacing-unit * 2;
         spacing: Palette.spacing-unit * 2;
 
-        Text {
-            text: Library.title-label;
-            color: Palette.text-primary;
-            font-size: Typography.large-title;
-            font-weight: Typography.large-title-weight;
+        // The title and the gear that opens Settings (task 17), where the page
+        // lives on the phone.
+        HorizontalLayout {
+            spacing: Palette.spacing-unit * 2;
+
+            Text {
+                text: Library.title-label;
+                color: Palette.text-primary;
+                font-size: Typography.large-title;
+                font-weight: Typography.large-title-weight;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            IconButton {
+                kind: 10;
+                label: Library.settings-label;
+                cross-axis-self-alignment: center;
+                clicked => {
+                    Library.open-settings();
+                }
+            }
         }
 
         // The eight tabs, in a horizontal scroller so a narrow phone can still reach the

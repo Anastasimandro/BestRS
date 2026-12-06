@@ -1,0 +1,611 @@
+// Settings (task 17): the account, playback, quality, downloads, appearance, battery,
+// about and licences the phone shows. Rust owns the data (src/android/settings.rs and the
+// cdylib's publish_settings) and writes it into the `Settings` global; this file only lays
+// it out and sends taps back as callbacks.
+//
+// Every visible string is an in-property filled through tr! by the cdylib, and every
+// colour is a Palette token (07 §7.4). The page is one Flickable: it is a short list of
+// sections, so one scroller is enough and nesting a second one would fight the finger.
+
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+import { Nav } from "nav.slint";
+import { Glyph, TextButton } from "components/common.slint";
+
+// One boolean row: its key (the position in the Rust toggle table, sent back on tap),
+// its two strings and its current value.
+export struct SettingToggle {
+    key: int,
+    title: string,
+    detail: string,
+    on: bool,
+}
+
+export struct LicenceItem {
+    name: string,
+    licence: string,
+}
+
+export struct CreditItem {
+    title: string,
+    detail: string,
+}
+
+export global Settings {
+    in property <string> title-label;
+    in property <string> done-label;
+    // A save failure (a full disk), shown under the header until the next change.
+    in property <string> status-message;
+
+    // Account
+    in property <string> account-label;
+    in property <bool> signed-in: false;
+    in property <string> account-status;
+    in property <string> account-detail;
+    in property <string> sign-in-label;
+
+    // Sections
+    in property <string> playback-label;
+    in property <string> quality-label;
+    in property <string> downloads-label;
+
+    // Appearance
+    in property <string> appearance-label;
+    in property <string> mode-label;
+    in property <string> mode-detail;
+    in property <string> mode-value;
+    in property <string> theme-label;
+    in property <string> theme-detail;
+    in property <int> selected-theme: 0;
+    in property <[string]> themes;
+
+    // Battery
+    in property <string> battery-label;
+    in property <string> battery-detail;
+    in property <string> battery-status;
+    in property <bool> battery-exempt: false;
+    in property <string> battery-open-label;
+
+    // About and licences
+    in property <string> about-label;
+    in property <string> about-tagline;
+    in property <string> version-label;
+    in property <string> licences-label;
+    in property <string> licences-detail;
+
+    // The rows, built by Rust from the persisted settings.
+    in property <[SettingToggle]> playback-toggles;
+    in property <[SettingToggle]> quality-toggles;
+    in property <[SettingToggle]> download-toggles;
+    in property <[CreditItem]> about-credits;
+    in property <[LicenceItem]> licences;
+
+    callback toggle(int);
+    callback cycle-mode();
+    callback select-theme(int);
+    callback open-battery();
+    callback sign-in();
+}
+
+// A section heading: "Playback", "Appearance" (07 §1's hierarchy). A layout, so its
+// padding has effect (a bare Text's would not).
+component SectionHeader inherits VerticalLayout {
+    in property <string> text;
+    padding-left: Palette.spacing-unit * 4;
+    padding-right: Palette.spacing-unit * 4;
+    padding-top: Palette.spacing-unit * 5;
+    padding-bottom: Palette.spacing-unit * 1;
+
+    Text {
+        text: root.text;
+        color: Palette.text-secondary;
+        font-size: Typography.footnote;
+        font-weight: 600;
+    }
+}
+
+// A 1 dp rule between sections; almost invisible chrome (07 §1).
+component Divider inherits Rectangle {
+    height: 1px;
+    background: Palette.separator;
+    opacity: 0.5;
+}
+
+// The switch of a boolean row: a track and a knob, both tokens (07 §7.4).
+component ToggleSwitch inherits Rectangle {
+    in property <bool> on: false;
+    width: 52px;
+    height: 32px;
+    border-radius: 16px;
+    background: root.on ? Palette.accent : Palette.separator;
+    animate background { duration: 150ms; }
+
+    knob := Rectangle {
+        y: 4px;
+        x: root.on ? parent.width - self.width - 4px : 4px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: Palette.text-primary;
+        animate x { duration: 150ms; }
+    }
+}
+
+// A boolean setting: tapping anywhere on the row flips it, as the platform expects.
+component ToggleRow inherits Rectangle {
+    in property <SettingToggle> row;
+    callback toggled();
+
+    height: inner.preferred-height;
+    min-height: 56px;
+    accessible-role: checkbox;
+    accessible-label: row.title;
+    accessible-description: row.detail;
+    accessible-checkable: true;
+    accessible-checked: row.on;
+
+    inner := HorizontalLayout {
+        padding-left: Palette.spacing-unit * 4;
+        padding-right: Palette.spacing-unit * 4;
+        padding-top: Palette.spacing-unit * 3;
+        padding-bottom: Palette.spacing-unit * 3;
+        spacing: Palette.spacing-unit * 3;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: row.title;
+                color: Palette.text-primary;
+                font-size: Typography.body;
+                font-weight: Typography.body-weight;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: row.detail;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+                wrap: word-wrap;
+            }
+        }
+
+        ToggleSwitch {
+            on: row.on;
+            cross-axis-self-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.toggled();
+        }
+    }
+}
+
+// A row whose value is one of a few, changed by tapping: the appearance mode.
+component ValueRow inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> value;
+    callback clicked();
+
+    height: inner.preferred-height;
+    min-height: 56px;
+    accessible-role: button;
+    accessible-label: title;
+    accessible-description: detail;
+
+    inner := HorizontalLayout {
+        padding-left: Palette.spacing-unit * 4;
+        padding-right: Palette.spacing-unit * 4;
+        padding-top: Palette.spacing-unit * 3;
+        padding-bottom: Palette.spacing-unit * 3;
+        spacing: Palette.spacing-unit * 3;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: Palette.text-primary;
+                font-size: Typography.body;
+                font-weight: Typography.body-weight;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.detail;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+                wrap: word-wrap;
+            }
+        }
+
+        Text {
+            text: root.value;
+            color: Palette.accent;
+            font-size: Typography.subhead;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// One theme of the picker. The selected one carries the accent and a check.
+component ThemeRow inherits Rectangle {
+    in property <string> title;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: inner.preferred-height;
+    min-height: 48px;
+    accessible-role: checkbox;
+    accessible-label: title;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+
+    inner := HorizontalLayout {
+        padding-left: Palette.spacing-unit * 4;
+        padding-right: Palette.spacing-unit * 4;
+        spacing: Palette.spacing-unit * 3;
+
+        Text {
+            text: root.title;
+            color: root.selected ? Palette.accent : Palette.text-primary;
+            font-size: Typography.body;
+            font-weight: root.selected ? 600 : Typography.body-weight;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+
+        if root.selected: Glyph {
+            kind: 11;
+            tint: Palette.accent;
+            cross-axis-self-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// One licence line: the component and its licence.
+component LicenceRow inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> licence;
+
+    padding-left: Palette.spacing-unit * 4;
+    padding-right: Palette.spacing-unit * 4;
+    padding-top: Palette.spacing-unit * 2;
+    padding-bottom: Palette.spacing-unit * 2;
+    spacing: Palette.spacing-unit * 3;
+
+    Text {
+        text: root.name;
+        color: Palette.text-primary;
+        font-size: Typography.footnote;
+        font-weight: 600;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        overflow: elide;
+        wrap: no-wrap;
+    }
+
+    Text {
+        text: root.licence;
+        color: Palette.text-secondary;
+        font-size: Typography.caption;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    in property <length> safe-top: 0px;
+    background: Palette.background;
+    accessible-role: none;
+
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: body.preferred-height;
+
+        body := VerticalLayout {
+            padding-top: root.safe-top + Palette.spacing-unit * 4;
+            padding-bottom: Palette.spacing-unit * 12;
+            spacing: 0px;
+
+            // The title and the Done button: Back pops the page, and so does this, so no
+            // gesture is the only way out (07 §10).
+            HorizontalLayout {
+                padding-left: Palette.spacing-unit * 4;
+                padding-right: Palette.spacing-unit * 4;
+                spacing: Palette.spacing-unit * 3;
+
+                Text {
+                    text: Settings.title-label;
+                    color: Palette.text-primary;
+                    font-size: Typography.large-title;
+                    font-weight: Typography.large-title-weight;
+                    vertical-stretch: 1;
+                    vertical-alignment: center;
+                }
+
+                TextButton {
+                    label: Settings.done-label;
+                    clicked => {
+                        Nav.pop();
+                    }
+                }
+            }
+
+            if Settings.status-message != "": HorizontalLayout {
+                padding-left: Palette.spacing-unit * 4;
+                padding-right: Palette.spacing-unit * 4;
+                padding-top: Palette.spacing-unit * 1;
+
+                Text {
+                    text: Settings.status-message;
+                    color: Palette.accent;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Account: the state, and the way to change it (login is task 23).
+            SectionHeader {
+                text: Settings.account-label;
+            }
+
+            VerticalLayout {
+                padding-left: Palette.spacing-unit * 4;
+                padding-right: Palette.spacing-unit * 4;
+                padding-top: Palette.spacing-unit * 1;
+                padding-bottom: Palette.spacing-unit * 3;
+                spacing: Palette.spacing-unit * 1;
+
+                Text {
+                    text: Settings.account-status;
+                    color: Palette.text-primary;
+                    font-size: Typography.body;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: Settings.account-detail;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                    wrap: word-wrap;
+                }
+
+                if !Settings.signed-in: TextButton {
+                    label: Settings.sign-in-label;
+                    accent: true;
+                    clicked => {
+                        Settings.sign-in();
+                    }
+                }
+            }
+
+            Divider { }
+
+            // Playback.
+            SectionHeader {
+                text: Settings.playback-label;
+            }
+            for item[i] in Settings.playback-toggles: ToggleRow {
+                row: item;
+                toggled => {
+                    Settings.toggle(item.key);
+                }
+            }
+
+            Divider { }
+
+            // Quality.
+            SectionHeader {
+                text: Settings.quality-label;
+            }
+            for item[i] in Settings.quality-toggles: ToggleRow {
+                row: item;
+                toggled => {
+                    Settings.toggle(item.key);
+                }
+            }
+
+            Divider { }
+
+            // Downloads.
+            SectionHeader {
+                text: Settings.downloads-label;
+            }
+            for item[i] in Settings.download-toggles: ToggleRow {
+                row: item;
+                toggled => {
+                    Settings.toggle(item.key);
+                }
+            }
+
+            Divider { }
+
+            // Appearance: the mode and the theme list.
+            SectionHeader {
+                text: Settings.appearance-label;
+            }
+            ValueRow {
+                title: Settings.mode-label;
+                detail: Settings.mode-detail;
+                value: Settings.mode-value;
+                clicked => {
+                    Settings.cycle-mode();
+                }
+            }
+
+            VerticalLayout {
+                padding-left: Palette.spacing-unit * 4;
+                padding-right: Palette.spacing-unit * 4;
+                padding-top: Palette.spacing-unit * 3;
+                padding-bottom: Palette.spacing-unit * 1;
+                spacing: 2px;
+
+                Text {
+                    text: Settings.theme-label;
+                    color: Palette.text-primary;
+                    font-size: Typography.body;
+                    font-weight: Typography.body-weight;
+                }
+
+                Text {
+                    text: Settings.theme-detail;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                    wrap: word-wrap;
+                }
+            }
+
+            for name[i] in Settings.themes: ThemeRow {
+                title: name;
+                selected: i == Settings.selected-theme;
+                clicked => {
+                    Settings.select-theme(i);
+                }
+            }
+
+            Divider { }
+
+            // Battery: the state, the reason, and the system's exclusion screen.
+            SectionHeader {
+                text: Settings.battery-label;
+            }
+            VerticalLayout {
+                padding-left: Palette.spacing-unit * 4;
+                padding-right: Palette.spacing-unit * 4;
+                padding-top: Palette.spacing-unit * 1;
+                padding-bottom: Palette.spacing-unit * 3;
+                spacing: Palette.spacing-unit * 2;
+
+                Text {
+                    text: Settings.battery-status;
+                    color: Settings.battery-exempt ? Palette.accent : Palette.text-primary;
+                    font-size: Typography.body;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: Settings.battery-detail;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                    wrap: word-wrap;
+                }
+
+                TextButton {
+                    label: Settings.battery-open-label;
+                    clicked => {
+                        Settings.open-battery();
+                    }
+                }
+            }
+
+            Divider { }
+
+            // About: the version, the tagline and the credits.
+            SectionHeader {
+                text: Settings.about-label;
+            }
+            VerticalLayout {
+                padding-left: Palette.spacing-unit * 4;
+                padding-right: Palette.spacing-unit * 4;
+                padding-top: Palette.spacing-unit * 1;
+                padding-bottom: Palette.spacing-unit * 3;
+                spacing: Palette.spacing-unit * 1;
+
+                Text {
+                    text: Settings.version-label;
+                    color: Palette.text-primary;
+                    font-size: Typography.body;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: Settings.about-tagline;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                    wrap: word-wrap;
+                }
+            }
+
+            for credit[i] in Settings.about-credits: VerticalLayout {
+                padding-left: Palette.spacing-unit * 4;
+                padding-right: Palette.spacing-unit * 4;
+                padding-top: Palette.spacing-unit * 2;
+                padding-bottom: Palette.spacing-unit * 2;
+                spacing: 2px;
+
+                Text {
+                    text: credit.title;
+                    color: Palette.text-primary;
+                    font-size: Typography.footnote;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: credit.detail;
+                    color: Palette.text-secondary;
+                    font-size: Typography.caption;
+                    font-weight: Typography.caption-weight;
+                    wrap: word-wrap;
+                }
+            }
+
+            Divider { }
+
+            // Licences: the components and their terms.
+            SectionHeader {
+                text: Settings.licences-label;
+            }
+            HorizontalLayout {
+                padding-left: Palette.spacing-unit * 4;
+                padding-right: Palette.spacing-unit * 4;
+                padding-top: Palette.spacing-unit * 1;
+                padding-bottom: Palette.spacing-unit * 2;
+
+                Text {
+                    text: Settings.licences-detail;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                    wrap: word-wrap;
+                }
+            }
+            for entry[i] in Settings.licences: LicenceRow {
+                name: entry.name;
+                licence: entry.licence;
+            }
+        }
+    }
+}

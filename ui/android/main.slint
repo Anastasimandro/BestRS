@@ -7,6 +7,7 @@ import { Explore } from "explore.slint";
 import { Search } from "search.slint";
 import { Collection, Artist } from "collection.slint";
 import { LibraryPage, Library } from "library.slint";
+import { Settings } from "settings.slint";
 import { GalleryText } from "components/gallery-text.slint";
 
 // Re-exported so the generated Rust API carries the globals: android_main reaches
@@ -18,7 +19,7 @@ import { GalleryText } from "components/gallery-text.slint";
 // album/playlist and artist pages, and `window.global::<GalleryText>()` to fill task 10's
 // gallery labels. An import alone keeps them inside the .slint world — task 08's build
 // caught it.
-export { Palette, Typography, Nav, Home, Explore, Search, Collection, Artist, Library, GalleryText }
+export { Palette, Typography, Nav, Home, Explore, Search, Collection, Artist, Library, Settings, GalleryText }
 
 // The window around the shell (task 09). Its only jobs are the ones only the Window
 // element can do: the safe-area insets the backend reports (the shell's padding), the
