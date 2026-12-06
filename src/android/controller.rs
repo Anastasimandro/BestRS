@@ -1405,9 +1405,6 @@ pub struct DetailLabels {
     pub subscribed: &'static str,
     pub retry: &'static str,
     pub menu: &'static str,
-    /// The description's expander (reused from the desktop player, More/Less).
-    pub more: &'static str,
-    pub less: &'static str,
     pub empty: &'static str,
     pub top_songs: &'static str,
     pub albums: &'static str,
@@ -1428,8 +1425,6 @@ pub fn detail_labels() -> DetailLabels {
         subscribed: crate::tr!("ui-subscribed"),
         retry: crate::tr!("android-home-retry"),
         menu: crate::tr!("android-home-menu"),
-        more: crate::tr!("player-more"),
-        less: crate::tr!("player-less"),
         empty: crate::tr!("android-home-empty"),
         top_songs: crate::tr!("nav-top-songs"),
         albums: crate::tr!("nav-albums-singles"),

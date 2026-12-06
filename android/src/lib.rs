@@ -203,8 +203,6 @@ fn android_main(app: slint::android::AndroidApp) {
         collection.set_unsave_label(labels.unsave.into());
         collection.set_retry_label(labels.retry.into());
         collection.set_menu_label(labels.menu.into());
-        collection.set_more_label(labels.more.into());
-        collection.set_less_label(labels.less.into());
         collection.set_empty_label(labels.empty.into());
         collection.set_load_failed_label(labels.load_failed.into());
 
