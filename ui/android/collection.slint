@@ -41,6 +41,8 @@ export global Collection {
     in property <string> unsave-label;
     in property <string> retry-label;
     in property <string> menu-label;
+    in property <string> more-label;
+    in property <string> less-label;
     in property <string> empty-label;
     in property <string> load-failed-label;
 
@@ -104,6 +106,10 @@ export component CollectionPage inherits Rectangle {
     // How far the list has been pulled up, in plain units, for the header's collapse.
     property <length> scroll-amount: max(0px, 0px - list.content-y);
     property <bool> restoring: true;
+    // Albums can carry a Wikipedia excerpt far taller than the screen. Three lines by
+    // default, a More/Less toggle for the rest; otherwise the track list gets no room.
+    property <bool> description-expanded: false;
+    property <length> description-collapsed: 54px;
 
     changed scroll-amount => {
         // Not while the stored offset is being restored: the initial 0 would overwrite it.
@@ -127,6 +133,10 @@ export component CollectionPage inherits Rectangle {
     }
 
     VerticalLayout {
+        // The page fills the shell; pinning the top-left stops the warning-prone
+        // preferred-size feedback from the wrapped description into the page width.
+        x: 0;
+        y: 0;
         padding-top: root.safe-top + Palette.spacing-unit * 2;
         padding-left: Palette.spacing-unit * 4;
         padding-right: Palette.spacing-unit * 4;
@@ -158,12 +168,24 @@ export component CollectionPage inherits Rectangle {
             font-weight: 600;
         }
 
-        if Collection.description != "": Text {
-            text: Collection.description;
-            color: Palette.text-secondary;
-            font-size: Typography.footnote;
-            font-weight: Typography.footnote-weight;
-            wrap: word-wrap;
+        if Collection.description != "": VerticalLayout {
+            spacing: Palette.spacing-unit;
+            description-text := Text {
+                height: root.description-expanded
+                    ? self.preferred-height
+                    : min(self.preferred-height, root.description-collapsed);
+                text: Collection.description;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+                wrap: word-wrap;
+            }
+            if description-text.preferred-height > root.description-collapsed: TextButton {
+                label: root.description-expanded ? Collection.less-label : Collection.more-label;
+                clicked => {
+                    root.description-expanded = !root.description-expanded;
+                }
+            }
         }
 
         if Collection.can-save: TextButton {

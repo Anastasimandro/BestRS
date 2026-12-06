@@ -43,11 +43,16 @@ export component CollapsingHeader inherits Rectangle {
     if root.state == ComponentState.loading: Skeleton {
         state: ComponentState.loading;
         label: root.loading-label;
-        width: parent.width;
-        y: (parent.height - self.height) / 2;
+        width: root.width;
+        y: (root.height - self.height) / 2;
     }
 
     if root.state != ComponentState.loading: HorizontalLayout {
+        // root.width/height, not parent: an `if` wraps the layout in a conditional
+        // element whose width is derived from the child, so parent.width would be the
+        // row's preferred width (artwork + buttons) and the title would elide early.
+        width: root.width;
+        height: root.height;
         padding-left: 12px;
         padding-right: 12px;
         padding-top: 16px;
@@ -72,6 +77,11 @@ export component CollapsingHeader inherits Rectangle {
 
         VerticalLayout {
             vertical-stretch: 1;
+            // Classic layouts do not grow a nested layout into the row's free space, so
+            // the column takes what the artwork and the row's padding leave. It widens
+            // as the artwork shrinks, which is what keeps the full title and subtitle
+            // from eliding at the expanded header.
+            width: root.width - root.artwork-px * 1px - 40px;
             alignment: center;
             spacing: 6px;
 

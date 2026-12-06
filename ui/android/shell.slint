@@ -73,6 +73,15 @@ export component Shell inherits FocusScope {
         root.focus();
     }
 
+    // A pushed or popped page removes the tab content that owned the focus. When that
+    // content was the Search box, focus died with it and Back stopped reaching this scope
+    // (the activity then finished instead of popping the page). Take focus back whenever
+    // the stack changes; the pushed pages have no focusable editor of their own.
+    in property <int> page-depth: Nav.stack-depth;
+    changed page-depth => {
+        root.focus();
+    }
+
     key-pressed(e) => {
         if (e.text == Key.Back) {
             if (root.back-twin) {
