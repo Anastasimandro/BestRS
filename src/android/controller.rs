@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 
 use crossbeam_channel::Receiver;
 
-use crate::backend::{Backend, Req, Resp};
+use crate::backend::{Backend, Req, Resp, SearchResults};
 use crate::model::{Card, Shelf, ShelfKind, Thumb, Track};
 
 /// The four tabs of the shell, in tab-bar order (R5: Home, Explore/Moods, Search,
@@ -603,6 +603,464 @@ impl MoodState {
     }
 }
 
+// --------------------------------------------------------------- Search (task 14)
+
+/// The account scopes over a search, as music.youtube.com's result tabs: all of YouTube
+/// Music, or only the signed-in account's library or uploads. The numbers match the
+/// `Search` global's `scope` property (0/1/2), so the page can bind without a look-up.
+pub const SCOPE_EVERYWHERE: i32 = 0;
+pub const SCOPE_LIBRARY: i32 = 1;
+pub const SCOPE_UPLOADS: i32 = 2;
+
+/// The pause after the last keystroke before the search box asks for suggestions. The
+/// desktop debounces the same way (250 ms): long enough that typing a word is one
+/// request, short enough that the list feels live. The debounce lives in pure Rust so the
+/// host tests drive it with an explicit clock (02 §12), not with a wall-clock sleep.
+pub const SUGGEST_DEBOUNCE: f64 = 0.25;
+
+/// One suggestion row: the term and whether it is a past search of the signed-in account
+/// (drawn with a delete button). The token that removes it stays in Rust; the UI only
+/// names the row by index, so no credential ever reaches the `.slint` side.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SuggestTermView {
+    pub text: String,
+    pub removable: bool,
+}
+
+/// A search's results in the shape the page binds. `query` is the query they answer, so
+/// a late answer for another search can be dropped.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SearchResultsView {
+    pub loading: bool,
+    pub error: Option<String>,
+    pub query: String,
+    /// The first artist named by the query, else the first song, as YouTube Music picks
+    /// its "Top result" card.
+    pub top: Option<HomeCardView>,
+    pub songs: Vec<HomeRowView>,
+    pub albums: Vec<HomeCardView>,
+    pub artists: Vec<HomeCardView>,
+    pub playlists: Vec<HomeCardView>,
+    pub podcasts: Vec<HomeCardView>,
+    pub videos: Vec<HomeRowView>,
+    pub episodes: Vec<HomeRowView>,
+}
+
+impl SearchResultsView {
+    /// Nothing to show in any section: the page says "No results" instead of an
+    /// empty scroll.
+    pub fn is_empty(&self) -> bool {
+        self.top.is_none()
+            && self.songs.is_empty()
+            && self.videos.is_empty()
+            && self.albums.is_empty()
+            && self.artists.is_empty()
+            && self.playlists.is_empty()
+            && self.podcasts.is_empty()
+            && self.episodes.is_empty()
+    }
+}
+
+/// What the cdylib publishes into the `Search` global: the box's text, the suggestion
+/// panel, the scope tabs and the results. Pure data (view types only), so the controller
+/// stays free of Slint and JNI (02 §2).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SearchView {
+    pub query: String,
+    /// The box is being edited: the page shows the suggestion panel, not the results.
+    pub editing: bool,
+    /// A search was submitted, so the results panel has something to show (or load).
+    pub has_results: bool,
+    pub signed_in: bool,
+    pub scope: i32,
+    pub suggestions: Vec<SuggestTermView>,
+    pub hits: Vec<HomeCardView>,
+    pub results: SearchResultsView,
+}
+
+impl SearchView {
+    /// The results finished and every section is empty: the page shows the no-results
+    /// message for the current scope.
+    pub fn is_empty(&self) -> bool {
+        self.has_results && !self.results.loading && self.results.error.is_none() && self.results.is_empty()
+    }
+}
+
+/// The Search tab's state (task 14): the debounced suggestion rounds, the chosen scope
+/// and the results. Pure Rust — no Slint, no JNI — so the debounce and the stale-answer
+/// guards run in the normal host suite (02 §12).
+pub struct SearchState {
+    query: String,
+    /// The query whose results are (or were last) submitted; `None` before the first
+    /// search.
+    submitted: Option<String>,
+    /// The box is being edited, so the suggestion panel is the one on screen.
+    editing: bool,
+    signed_in: bool,
+    scope: i32,
+    /// Bumped on every edit and every forget: a suggestion answer for an older round is
+    /// dropped instead of overwriting the newer list.
+    round: u64,
+    /// The debounce deadline; `None` when no suggestion is scheduled.
+    suggest_due: Option<f64>,
+    /// Ask for suggestions as soon as the next tick runs (entering the tab, a forget
+    /// settling, a sign-in change).
+    resuggest: bool,
+    /// The tab has asked for its first list of suggestions (the recent searches).
+    loaded: bool,
+    suggestions: Vec<SuggestTermView>,
+    /// The tokens of those rows, in the same order: the UI names a row by index.
+    tokens: Vec<Option<String>>,
+    hits: Vec<HomeCardView>,
+    /// Forgets on the wire; when the last one settles, suggestions are asked again.
+    forgets_pending: u32,
+    results: SearchResultsView,
+    /// The `(query, scope)` of the results request in flight.
+    requested: Option<(String, i32)>,
+}
+
+impl SearchState {
+    pub fn new() -> Self {
+        Self {
+            query: String::new(),
+            submitted: None,
+            // The Search tab opens on the suggestion panel, which is where the account's
+            // recent searches appear (05 §4.3's keyboard rule keeps them above it).
+            editing: true,
+            signed_in: false,
+            scope: SCOPE_EVERYWHERE,
+            round: 0,
+            suggest_due: None,
+            resuggest: false,
+            loaded: false,
+            suggestions: Vec::new(),
+            tokens: Vec::new(),
+            hits: Vec::new(),
+            forgets_pending: 0,
+            results: SearchResultsView::default(),
+            requested: None,
+        }
+    }
+
+    /// The tab was shown for the first time: ask for the recent searches once. A later
+    /// visit keeps the list it already has.
+    pub fn ensure_loaded(&mut self) -> bool {
+        if self.loaded {
+            return false;
+        }
+        self.loaded = true;
+        self.resuggest = true;
+        true
+    }
+
+    /// The box changed. The results stay on screen behind the panel, but the panel takes
+    /// over until the next submit; the debounce restarts from this keystroke.
+    pub fn on_input(&mut self, text: &str, now: f64) {
+        self.query = text.to_owned();
+        self.editing = true;
+        self.round += 1;
+        self.suggestions.clear();
+        self.tokens.clear();
+        self.hits.clear();
+        self.suggest_due = Some(now + SUGGEST_DEBOUNCE);
+    }
+
+    /// Submits a query: the suggestion panel folds away and a search goes out. A blank
+    /// query is ignored, so Enter on an empty box does not clear the page.
+    pub fn submit(&mut self, query: &str) -> Option<String> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        self.query = query.to_owned();
+        self.submitted = Some(query.to_owned());
+        self.editing = false;
+        self.scope = SCOPE_EVERYWHERE;
+        self.round += 1;
+        self.suggest_due = None;
+        self.resuggest = false;
+        self.suggestions.clear();
+        self.tokens.clear();
+        self.hits.clear();
+        self.requested = Some((query.to_owned(), SCOPE_EVERYWHERE));
+        self.results = SearchResultsView { loading: true, query: query.to_owned(), ..SearchResultsView::default() };
+        Some(query.to_owned())
+    }
+
+    /// The clear button: back to an empty box and the recent searches.
+    pub fn clear(&mut self) {
+        self.query.clear();
+        self.submitted = None;
+        self.editing = true;
+        self.scope = SCOPE_EVERYWHERE;
+        self.round += 1;
+        self.suggest_due = None;
+        self.resuggest = true;
+        self.suggestions.clear();
+        self.tokens.clear();
+        self.hits.clear();
+        self.results = SearchResultsView::default();
+        self.requested = None;
+    }
+
+    /// Picks one of the account scopes (the result tabs). Only meaningful signed in, as
+    /// on the desktop: a library or uploads search needs the account. Returns the
+    /// `(query, scope)` to request.
+    pub fn set_scope(&mut self, scope: i32) -> Option<(String, i32)> {
+        if !self.signed_in {
+            return None;
+        }
+        let scope = scope.clamp(SCOPE_EVERYWHERE, SCOPE_UPLOADS);
+        if scope == self.scope {
+            return None;
+        }
+        let query = self.submitted.clone()?;
+        self.scope = scope;
+        self.requested = Some((query.clone(), scope));
+        self.results = SearchResultsView { loading: true, query: query.clone(), ..SearchResultsView::default() };
+        Some((query, scope))
+    }
+
+    /// The retry button on a failed search: asks for the submitted query again, in the
+    /// scope tab that is on screen.
+    pub fn retry_request(&mut self) -> Option<(String, i32)> {
+        let query = self.submitted.clone()?;
+        self.requested = Some((query.clone(), self.scope));
+        self.results = SearchResultsView { loading: true, query: query.clone(), ..SearchResultsView::default() };
+        Some((query, self.scope))
+    }
+
+    /// Removes a recent search from the list at once (it is the row the finger touched)
+    /// and returns its token so the controller can tell YouTube. The row comes back only
+    /// if the server refuses or the next suggestion round still lists it.
+    pub fn forget(&mut self, token: &str) -> bool {
+        let terms = std::mem::take(&mut self.suggestions);
+        let tokens = std::mem::take(&mut self.tokens);
+        let before = terms.len();
+        let mut kept_terms = Vec::with_capacity(before);
+        let mut kept_tokens = Vec::with_capacity(before);
+        for (term, row_token) in terms.into_iter().zip(tokens) {
+            if row_token.as_deref() == Some(token) {
+                continue;
+            }
+            kept_terms.push(term);
+            kept_tokens.push(row_token);
+        }
+        self.suggestions = kept_terms;
+        self.tokens = kept_tokens;
+        if self.suggestions.len() == before {
+            return false;
+        }
+        self.round += 1;
+        self.forgets_pending += 1;
+        true
+    }
+
+    /// The token of the suggestion row the UI named, if it is a past search.
+    pub fn suggestion_token(&self, index: usize) -> Option<String> {
+        self.tokens.get(index).cloned().flatten()
+    }
+
+    /// The debounce (or an immediate re-ask) is due: the `(query, round)` to send.
+    pub fn due_suggest(&mut self, now: f64) -> Option<(String, u64)> {
+        if self.resuggest {
+            self.resuggest = false;
+            self.suggest_due = None;
+            return Some((self.query.trim().to_owned(), self.round));
+        }
+        let due = self.suggest_due?;
+        if now < due {
+            return None;
+        }
+        self.suggest_due = None;
+        Some((self.query.trim().to_owned(), self.round))
+    }
+
+    /// A suggestion answer arrived. One from an older round or for text the box no longer
+    /// holds is dropped, which is what keeps the list from lagging the finger.
+    pub fn on_suggest(&mut self, query: &str, round: u64, terms: &[crate::ytm::Suggestion], hits: &[Card]) {
+        if round != self.round || query != self.query.trim() {
+            return;
+        }
+        self.suggestions = terms
+            .iter()
+            .map(|term| SuggestTermView { text: term.text.clone(), removable: term.forget.is_some() })
+            .collect();
+        self.tokens = terms.iter().map(|term| term.forget.clone()).collect();
+        self.hits = hits.iter().map(card_view).collect();
+    }
+
+    /// A search (everywhere) answered.
+    pub fn on_search(&mut self, page: &SearchResults) {
+        let Some((query, scope)) = self.requested.clone() else { return };
+        if scope != SCOPE_EVERYWHERE || page.query != query {
+            return;
+        }
+        self.requested = None;
+        self.results = search_results_view(page);
+    }
+
+    /// A library or uploads search answered; the scope must still be the one on screen.
+    pub fn on_search_in(&mut self, page: &SearchResults) {
+        let Some((query, scope)) = self.requested.clone() else { return };
+        let page_scope = scope_code(page.scope);
+        if scope == SCOPE_EVERYWHERE || page.query != query || page_scope != scope {
+            return;
+        }
+        self.requested = None;
+        self.results = search_results_view(page);
+    }
+
+    /// A request failed. A forget that failed puts its row back on the next suggestions
+    /// round; a search that failed says so when it has nothing else to show.
+    pub fn on_error(&mut self, message: &str) {
+        if self.forgets_pending > 0 {
+            self.forgets_pending -= 1;
+            if self.forgets_pending == 0 {
+                self.resuggest = true;
+            }
+            return;
+        }
+        if self.requested.is_none() {
+            return;
+        }
+        self.requested = None;
+        self.results.loading = false;
+        self.results.error = Some(message.to_owned());
+    }
+
+    /// The server removed a past search: ask again so the list is the server's, not the
+    /// optimistic one.
+    pub fn on_forgotten(&mut self) {
+        self.forgets_pending = self.forgets_pending.saturating_sub(1);
+        if self.forgets_pending == 0 {
+            self.resuggest = true;
+        }
+    }
+
+    /// The account signed in or out. Recents belong to the account, and a library or
+    /// uploads scope cannot outlive it, so the list is asked for again.
+    pub fn on_logged_in(&mut self, on: bool) {
+        if self.signed_in == on {
+            return;
+        }
+        self.signed_in = on;
+        if !on {
+            self.scope = SCOPE_EVERYWHERE;
+        }
+        self.resuggest = true;
+    }
+
+    pub fn view(&self) -> SearchView {
+        SearchView {
+            query: self.query.clone(),
+            editing: self.editing,
+            has_results: self.submitted.is_some(),
+            signed_in: self.signed_in,
+            scope: self.scope,
+            suggestions: self.suggestions.clone(),
+            hits: self.hits.clone(),
+            results: self.results.clone(),
+        }
+    }
+}
+
+impl Default for SearchState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The `Search` global's fixed strings, through `tr!` like every other label the app
+/// shows. The section titles and states reuse the desktop's navigation ids so both
+/// screens read the same; only the two Android-only labels are new.
+pub struct SearchLabels {
+    pub hint: &'static str,
+    pub clear: &'static str,
+    pub remove: &'static str,
+    pub recents: &'static str,
+    pub retry: &'static str,
+    pub empty: &'static str,
+    pub no_results: &'static str,
+    pub no_library: &'static str,
+    pub no_uploads: &'static str,
+    pub top: &'static str,
+    pub songs: &'static str,
+    pub albums: &'static str,
+    pub artists: &'static str,
+    pub playlists: &'static str,
+    pub podcasts: &'static str,
+    pub videos: &'static str,
+    pub episodes: &'static str,
+    pub scope_all: &'static str,
+    pub scope_library: &'static str,
+    pub scope_uploads: &'static str,
+    pub menu: &'static str,
+}
+
+pub fn search_labels() -> SearchLabels {
+    SearchLabels {
+        hint: crate::tr!("nav-search-music"),
+        clear: crate::tr!("nav-clear-search"),
+        remove: crate::tr!("nav-remove-recent-search"),
+        recents: crate::tr!("android-search-recents"),
+        retry: crate::tr!("android-home-retry"),
+        empty: crate::tr!("android-home-empty"),
+        no_results: crate::tr!("nav-no-results"),
+        no_library: crate::tr!("nav-no-library-results"),
+        no_uploads: crate::tr!("nav-no-upload-results"),
+        top: crate::tr!("nav-top-result"),
+        songs: crate::tr!("nav-songs"),
+        albums: crate::tr!("nav-albums"),
+        artists: crate::tr!("nav-artists"),
+        playlists: crate::tr!("nav-playlists"),
+        podcasts: crate::tr!("nav-podcasts"),
+        videos: crate::tr!("nav-videos"),
+        episodes: crate::tr!("nav-episodes"),
+        scope_all: crate::tr!("android-search-scope-all"),
+        scope_library: crate::tr!("nav-library"),
+        scope_uploads: crate::tr!("nav-uploads"),
+        menu: crate::tr!("android-home-menu"),
+    }
+}
+
+/// Maps a `ytm::Scope` to the number the page binds.
+pub fn scope_code(scope: crate::ytm::Scope) -> i32 {
+    match scope {
+        crate::ytm::Scope::Everywhere => SCOPE_EVERYWHERE,
+        crate::ytm::Scope::Library => SCOPE_LIBRARY,
+        crate::ytm::Scope::Uploads => SCOPE_UPLOADS,
+    }
+}
+
+/// Maps one `Resp::Search`/`SearchIn` to the page model. Pure Rust, so the mapping is
+/// host-tested like Home's.
+pub(crate) fn search_results_view(page: &SearchResults) -> SearchResultsView {
+    // The "Top result" rule of the desktop: the first artist the query names exactly,
+    // otherwise the first song (as its playable card).
+    let top = match page.artists.first().filter(|artist| artist.title.eq_ignore_ascii_case(page.query.trim())) {
+        Some(artist) => Some(card_view(artist)),
+        None => page.tracks.first().map(|track| HomeCardView {
+            title: track.title.clone(),
+            subtitle: format!("{} • {}", crate::tr!("ui-song"), track.artist_line()),
+            thumb: artwork_url(&track.thumbs, 240),
+        }),
+    };
+    SearchResultsView {
+        loading: false,
+        error: None,
+        query: page.query.clone(),
+        top,
+        songs: page.tracks.iter().map(row_view).collect(),
+        albums: page.albums.iter().map(card_view).collect(),
+        artists: page.artists.iter().map(card_view).collect(),
+        playlists: page.playlists.iter().map(card_view).collect(),
+        podcasts: page.podcasts.iter().map(card_view).collect(),
+        videos: page.videos.iter().map(row_view).collect(),
+        episodes: page.episodes.iter().map(row_view).collect(),
+    }
+}
+
 /// The bridge (task 11): the backend's answers drained on the UI thread, Home mapped to
 /// [`HomeView`], and the 5,000-row probe that proves the virtualised list.
 ///
@@ -620,6 +1078,11 @@ pub struct Controller {
     /// Task 13: Explore's feed and the mood page it opens.
     explore: RefCell<ExploreState>,
     mood: RefCell<MoodState>,
+    /// Task 14: the Search tab and its debounced suggestions.
+    search: RefCell<SearchState>,
+    /// The clock the suggestion debounce counts on. A plain `Instant` at the boundary
+    /// keeps the state itself testable with an explicit `now` (see [`SearchState`]).
+    started: std::time::Instant,
     changed: Cell<bool>,
 }
 
@@ -637,6 +1100,8 @@ impl Controller {
             list_title: RefCell::new(String::new()),
             explore: RefCell::new(ExploreState::default()),
             mood: RefCell::new(MoodState::default()),
+            search: RefCell::new(SearchState::new()),
+            started: std::time::Instant::now(),
             changed: Cell::new(false),
         };
         controller.request_home();
@@ -725,6 +1190,85 @@ impl Controller {
         self.mood.borrow().view.clone()
     }
 
+    /// Task 14: the Search tab was shown. The first visit asks for the account's recent
+    /// searches; a later visit keeps what it has. The actual `Req::Suggest` goes out from
+    /// [`Controller::tick`], which also owns the debounce.
+    pub fn ensure_search(&self) {
+        let first_visit = self.search.borrow_mut().ensure_loaded();
+        if first_visit {
+            self.changed.set(true);
+        }
+    }
+
+    /// The search box changed: store the text and restart the debounce. The request
+    /// itself is sent by [`Controller::tick`] once the finger pauses.
+    pub fn search_input(&self, text: &str) {
+        let now = self.started.elapsed().as_secs_f64();
+        self.search.borrow_mut().on_input(text, now);
+        self.changed.set(true);
+    }
+
+    /// Submits a query (Enter, or a picked suggestion): the results panel takes over and
+    /// the search goes out at once.
+    pub fn submit_search(&self, query: &str) {
+        let Some(query) = self.search.borrow_mut().submit(query) else { return };
+        self.backend.request(Req::Search(query));
+        self.changed.set(true);
+    }
+
+    /// The clear button: empty the box and show the recent searches again.
+    pub fn clear_search(&self) {
+        self.search.borrow_mut().clear();
+        self.changed.set(true);
+    }
+
+    /// One of the result tabs (all / library / uploads). Signed out it does nothing, as
+    /// on the desktop: the scoped searches need the account.
+    pub fn set_search_scope(&self, scope: i32) {
+        let Some((query, scope)) = self.search.borrow_mut().set_scope(scope) else { return };
+        match scope {
+            SCOPE_LIBRARY => self.backend.request(Req::SearchIn { query, scope: crate::ytm::Scope::Library }),
+            SCOPE_UPLOADS => self.backend.request(Req::SearchIn { query, scope: crate::ytm::Scope::Uploads }),
+            _ => self.backend.request(Req::Search(query)),
+        }
+        self.changed.set(true);
+    }
+
+    /// The retry button on a failed search: asks for the same query in the scope on screen.
+    pub fn retry_search(&self) {
+        let Some((query, scope)) = self.search.borrow_mut().retry_request() else { return };
+        match scope {
+            SCOPE_LIBRARY => self.backend.request(Req::SearchIn { query, scope: crate::ytm::Scope::Library }),
+            SCOPE_UPLOADS => self.backend.request(Req::SearchIn { query, scope: crate::ytm::Scope::Uploads }),
+            _ => self.backend.request(Req::Search(query)),
+        }
+        self.changed.set(true);
+    }
+
+    /// Removes a recent search by its row index: the row leaves at once and YouTube is
+    /// told to drop it from the account's history.
+    pub fn forget_search(&self, index: usize) {
+        let Some(token) = self.search.borrow().suggestion_token(index) else { return };
+        if !self.search.borrow_mut().forget(&token) {
+            return;
+        }
+        self.backend.request(Req::ForgetSearch(token));
+        self.changed.set(true);
+    }
+
+    /// The suggestion debounce's clock, called from the frame timer. Sends the queued
+    /// `Req::Suggest` when the pause has passed; returns whether anything started.
+    pub fn tick(&self) -> bool {
+        let now = self.started.elapsed().as_secs_f64();
+        let Some((query, round)) = self.search.borrow_mut().due_suggest(now) else { return false };
+        self.backend.request(Req::Suggest { query, round });
+        true
+    }
+
+    pub fn search(&self) -> SearchView {
+        self.search.borrow().view()
+    }
+
     /// Drains what the backend answered since the last call. The caller repaints when
     /// true. Never blocks: the UI thread must not wait for the network (02 §3).
     pub fn drain(&self) -> bool {
@@ -748,6 +1292,27 @@ impl Controller {
                     self.mood.borrow_mut().on_mood(&page);
                     changed = true;
                 }
+                // Task 14: search, its suggestions and the remove-recent round trip.
+                Resp::Search(page) => {
+                    self.search.borrow_mut().on_search(&page);
+                    changed = true;
+                }
+                Resp::SearchIn(page) => {
+                    self.search.borrow_mut().on_search_in(&page);
+                    changed = true;
+                }
+                Resp::Suggest { query, round, terms, hits } => {
+                    self.search.borrow_mut().on_suggest(&query, round, &terms, &hits);
+                    changed = true;
+                }
+                Resp::SearchForgotten => {
+                    self.search.borrow_mut().on_forgotten();
+                    changed = true;
+                }
+                Resp::LoggedIn(on) => {
+                    self.search.borrow_mut().on_logged_in(on);
+                    changed = true;
+                }
                 Resp::Error(message) => {
                     // An error carries no page key, so every view that is waiting is told;
                     // one that is not loading ignores it (HomeFeed shows it only when it
@@ -755,6 +1320,7 @@ impl Controller {
                     self.feed.borrow_mut().on_error(&message);
                     self.explore.borrow_mut().on_error(&message);
                     self.mood.borrow_mut().on_error(&message);
+                    self.search.borrow_mut().on_error(&message);
                     log::warn!("android controller: {message}");
                     changed = true;
                 }
@@ -1132,5 +1698,225 @@ mod tests {
         mood.on_mood(&crate::ytm::MoodPage { params: "p1".into(), title: "Chill".into(), shelves: vec![] });
         assert!(!mood.view.loading);
         assert_eq!(mood.view.params, "p1");
+    }
+
+    // ------------------------------------------------------------- Search (task 14)
+
+    fn suggestion(text: &str, token: Option<&str>) -> crate::ytm::Suggestion {
+        crate::ytm::Suggestion { text: text.into(), forget: token.map(str::to_owned) }
+    }
+
+    fn search_results(query: &str) -> SearchResults {
+        SearchResults {
+            query: query.into(),
+            scope: crate::ytm::Scope::Everywhere,
+            tracks: vec![track("s1", "One", Some(200))],
+            videos: Vec::new(),
+            albums: Vec::new(),
+            artists: vec![Card {
+                title: "Artist".into(),
+                subtitle: "2M subscribers".into(),
+                thumbs: vec![thumb()],
+                target: crate::model::Target::Artist("UC1".into()),
+                round: false,
+                links: vec![],
+            }],
+            playlists: Vec::new(),
+            podcasts: Vec::new(),
+            episodes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn suggestions_are_debounced_until_the_pause_ends() {
+        let mut search = SearchState::new();
+        search.on_input("d", 0.0);
+        assert_eq!(search.due_suggest(0.1), None, "a keystroke inside the pause sends nothing");
+        search.on_input("da", 0.1);
+        let (query, round) = search.due_suggest(0.1 + SUGGEST_DEBOUNCE).expect("the pause has passed");
+        assert_eq!(query, "da");
+        assert_eq!(search.due_suggest(5.0), None, "one request per pause");
+        // The round is the one the answer must echo; it is captured before the assert so
+        // the test does not depend on the counter's absolute value.
+        assert!(round > 0);
+    }
+
+    #[test]
+    fn a_suggestion_for_an_older_round_is_dropped() {
+        let mut search = SearchState::new();
+        search.on_input("a", 0.0);
+        let (_, old_round) = search.due_suggest(1.0).unwrap();
+        search.on_input("ab", 1.0);
+        let (_, new_round) = search.due_suggest(2.0).unwrap();
+        search.on_suggest("a", old_round, &[suggestion("alpha", None)], &[]);
+        assert!(search.view().suggestions.is_empty(), "the answer for the old text is dropped");
+        search.on_suggest("ab", new_round, &[suggestion("about", None)], &[]);
+        assert_eq!(search.view().suggestions[0].text, "about");
+    }
+
+    #[test]
+    fn a_suggestion_for_other_text_is_dropped() {
+        let mut search = SearchState::new();
+        search.on_input("jazz", 0.0);
+        let (_, round) = search.due_suggest(1.0).unwrap();
+        search.on_suggest("rock", round, &[suggestion("rock", None)], &[]);
+        assert!(search.view().suggestions.is_empty(), "the box no longer holds that text");
+    }
+
+    #[test]
+    fn forgetting_a_recent_removes_it_at_once_and_asks_again() {
+        let mut search = SearchState::new();
+        search.on_input("", 0.0);
+        let (query, round) = search.due_suggest(1.0).unwrap();
+        assert_eq!(query, "");
+        search.on_suggest(
+            "",
+            round,
+            &[suggestion("lofi", Some("t1")), suggestion("jazz", Some("t2")), suggestion("hits", None)],
+            &[],
+        );
+        assert_eq!(search.view().suggestions.len(), 3);
+        assert!(search.view().suggestions[0].removable);
+        assert!(!search.view().suggestions[2].removable, "a plain suggestion has no history token");
+        assert_eq!(search.suggestion_token(0).as_deref(), Some("t1"));
+
+        assert!(search.forget("t1"), "the row is known");
+        let view = search.view();
+        assert_eq!(view.suggestions.len(), 2, "the row leaves without waiting for the server");
+        assert_eq!(view.suggestions[0].text, "jazz");
+        assert!(!search.forget("t1"), "a second forget of the same row does nothing");
+
+        search.on_forgotten();
+        let (query, round) = search.due_suggest(2.0).expect("the server's answer re-asks for the list");
+        assert_eq!(query, "");
+        assert!(round > 0);
+    }
+
+    #[test]
+    fn submit_shows_loading_then_maps_the_results() {
+        let mut search = SearchState::new();
+        assert_eq!(search.submit("  daft punk  "), Some("daft punk".into()));
+        let view = search.view();
+        assert!(view.has_results);
+        assert!(!view.editing, "submitting folds the suggestion panel away");
+        assert!(view.results.loading);
+        assert_eq!(view.query, "daft punk");
+
+        search.on_search(&search_results("daft punk"));
+        let view = search.view();
+        assert!(!view.results.loading);
+        assert_eq!(view.results.songs.len(), 1);
+        assert_eq!(view.results.artists.len(), 1);
+        assert_eq!(view.results.artists[0].title, "Artist");
+        assert!(!view.is_empty());
+        assert_eq!(view.results.songs[0].duration, "3:20");
+    }
+
+    #[test]
+    fn a_blank_submit_is_ignored() {
+        let mut search = SearchState::new();
+        assert!(search.submit("   ").is_none());
+        assert!(!search.view().has_results);
+    }
+
+    #[test]
+    fn an_answer_for_another_query_is_dropped() {
+        let mut search = SearchState::new();
+        search.submit("one");
+        search.on_search(&search_results("two"));
+        assert!(search.view().results.loading, "the old query's answer is not shown");
+        search.on_search(&search_results("one"));
+        assert!(!search.view().results.loading);
+    }
+
+    #[test]
+    fn the_top_result_is_the_named_artist_or_the_first_song() {
+        // No artist matches the query: the first song is the top result.
+        let page = search_results("some words");
+        let view = search_results_view(&page);
+        assert_eq!(view.top.as_ref().map(|c| c.title.as_str()), Some("One"));
+        assert!(view.top.as_ref().unwrap().subtitle.contains(crate::tr!("ui-song")));
+
+        // An artist named exactly by the query wins, as on the desktop.
+        let page = search_results("artist");
+        let view = search_results_view(&page);
+        assert_eq!(view.top.as_ref().map(|c| c.title.as_str()), Some("Artist"));
+    }
+
+    #[test]
+    fn an_empty_answer_says_so() {
+        let page = SearchResults {
+            query: "nothing".into(),
+            scope: crate::ytm::Scope::Everywhere,
+            tracks: vec![],
+            videos: vec![],
+            albums: vec![],
+            artists: vec![],
+            playlists: vec![],
+            podcasts: vec![],
+            episodes: vec![],
+        };
+        let mut search = SearchState::new();
+        search.submit("nothing");
+        search.on_search(&page);
+        assert!(search.view().is_empty());
+    }
+
+    #[test]
+    fn scope_tabs_need_an_account_and_a_submitted_search() {
+        let mut search = SearchState::new();
+        assert!(search.set_scope(SCOPE_LIBRARY).is_none(), "nothing submitted yet");
+        search.submit("x");
+        assert!(search.set_scope(SCOPE_LIBRARY).is_none(), "signed out: the scopes need the account");
+        search.on_logged_in(true);
+        assert_eq!(search.set_scope(SCOPE_LIBRARY), Some(("x".into(), SCOPE_LIBRARY)));
+        assert_eq!(search.view().scope, SCOPE_LIBRARY);
+        assert_eq!(search.set_scope(SCOPE_LIBRARY), None, "already on that tab");
+
+        // A scoped answer for the scope on screen is shown; one for another is dropped.
+        let mut page = search_results("x");
+        page.scope = crate::ytm::Scope::Uploads;
+        search.on_search_in(&page);
+        assert!(search.view().results.loading, "the uploads answer is not the library tab's");
+        page.scope = crate::ytm::Scope::Library;
+        search.on_search_in(&page);
+        assert!(!search.view().results.loading);
+    }
+
+    #[test]
+    fn signing_out_drops_the_scope_and_asks_again() {
+        let mut search = SearchState::new();
+        search.submit("x");
+        search.on_logged_in(true);
+        search.set_scope(SCOPE_UPLOADS);
+        assert_eq!(search.view().scope, SCOPE_UPLOADS);
+        search.on_logged_in(false);
+        assert_eq!(search.view().scope, SCOPE_EVERYWHERE);
+        assert!(!search.view().signed_in);
+        assert!(search.due_suggest(9.0).is_some(), "recents change with the account");
+    }
+
+    #[test]
+    fn clearing_the_box_returns_to_the_recent_searches() {
+        let mut search = SearchState::new();
+        search.submit("x");
+        search.on_search(&search_results("x"));
+        assert!(search.view().has_results);
+        search.clear();
+        let view = search.view();
+        assert!(!view.has_results);
+        assert!(view.editing);
+        assert!(view.query.is_empty());
+        assert!(view.results.is_empty());
+        let (query, _) = search.due_suggest(2.0).expect("recents are asked for again");
+        assert_eq!(query, "");
+    }
+
+    #[test]
+    fn the_first_visit_loads_recents_once() {
+        let mut search = SearchState::new();
+        assert!(search.ensure_loaded());
+        assert!(!search.ensure_loaded(), "a second visit keeps the list it has");
+        assert!(search.due_suggest(1.0).is_some(), "the first list is asked for at once");
     }
 }

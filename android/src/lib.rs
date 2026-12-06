@@ -165,6 +165,33 @@ fn android_main(app: slint::android::AndroidApp) {
         explore.set_charts_title(labels.charts.into());
         explore.set_menu_label(labels.menu.into());
     }
+    // Task 14's Search strings. The section titles reuse the desktop's navigation ids;
+    // the two Android-only labels (the recents header and the "all" scope tab) are new.
+    {
+        let labels = ytm_rs::android::controller::search_labels();
+        let search = window.global::<Search>();
+        search.set_hint(labels.hint.into());
+        search.set_clear_label(labels.clear.into());
+        search.set_remove_label(labels.remove.into());
+        search.set_recents_label(labels.recents.into());
+        search.set_retry_label(labels.retry.into());
+        search.set_empty_label(labels.empty.into());
+        search.set_no_results_label(labels.no_results.into());
+        search.set_no_library_label(labels.no_library.into());
+        search.set_no_upload_label(labels.no_uploads.into());
+        search.set_top_label(labels.top.into());
+        search.set_songs_label(labels.songs.into());
+        search.set_albums_label(labels.albums.into());
+        search.set_artists_label(labels.artists.into());
+        search.set_playlists_label(labels.playlists.into());
+        search.set_podcasts_label(labels.podcasts.into());
+        search.set_videos_label(labels.videos.into());
+        search.set_episodes_label(labels.episodes.into());
+        search.set_scope_all_label(labels.scope_all.into());
+        search.set_scope_library_label(labels.scope_library.into());
+        search.set_scope_uploads_label(labels.scope_uploads.into());
+        search.set_menu_label(labels.menu.into());
+    }
     {
         let nav = nav.clone();
         let weak = window.as_weak();
@@ -173,16 +200,19 @@ fn android_main(app: slint::android::AndroidApp) {
         window.global::<Nav>().on_tab_clicked(move |tab| {
             nav.select_tab(tab as usize);
             // Task 13: Explore asks the backend the first time its tab is shown; a later
-            // visit keeps what was loaded.
-            if tab == 1
-                && let Some(controller) = controller.as_ref()
-            {
-                controller.ensure_explore();
+            // visit keeps what was loaded. Task 14: Search asks for its recents once.
+            if let Some(controller) = controller.as_ref() {
+                match tab {
+                    1 => controller.ensure_explore(),
+                    2 => controller.ensure_search(),
+                    _ => {}
+                }
             }
             if let Some(window) = weak.upgrade() {
                 publish_nav(&nav, &window.global::<Nav>());
                 if let (Some(controller), Some(images)) = (controller.as_ref(), images.as_ref()) {
                     publish_explore(&window, controller, images);
+                    publish_search(&window, controller, images);
                 }
             }
         });
@@ -229,6 +259,7 @@ fn android_main(app: slint::android::AndroidApp) {
     // below repaints when the network or an image has answered.
     if let (Some(controller), Some(images)) = (controller.as_ref(), images.as_ref()) {
         publish_home(&window, controller, images);
+        publish_search(&window, controller, images);
 
         {
             let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
@@ -323,6 +354,92 @@ fn android_main(app: slint::android::AndroidApp) {
         window.global::<Explore>().on_mood_song_clicked(|shelf, row| {
             log::info!("android controller: mood shelf {shelf} song {row} tapped");
         });
+        // Task 14: Search. The box's text restarts the debounce in Rust; submitting (Enter
+        // or a picked suggestion) sends the query; clearing returns to the recents; the
+        // delete button removes a past search from the account's history. The result taps
+        // open album/artist/playlist pages (task 15) and play (tasks 18-22); until then
+        // they are logged so the bridge is visible on the device.
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Search>().on_input(move |text| {
+                controller.search_input(&text);
+                if let Some(window) = weak.upgrade() {
+                    publish_search(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Search>().on_submit(move |query| {
+                controller.submit_search(&query);
+                if let Some(window) = weak.upgrade() {
+                    publish_search(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Search>().on_clear(move || {
+                controller.clear_search();
+                if let Some(window) = weak.upgrade() {
+                    publish_search(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Search>().on_forget(move |index| {
+                controller.forget_search(index.max(0) as usize);
+                if let Some(window) = weak.upgrade() {
+                    publish_search(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Search>().on_scope_picked(move |scope| {
+                controller.set_search_scope(scope);
+                if let Some(window) = weak.upgrade() {
+                    publish_search(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Search>().on_retry(move || {
+                controller.retry_search();
+                if let Some(window) = weak.upgrade() {
+                    publish_search(&window, &controller, &images);
+                }
+            });
+        }
+        window.global::<Search>().on_hit_clicked(|index| {
+            log::info!("android controller: search hit {index} tapped");
+        });
+        window.global::<Search>().on_top_clicked(|| {
+            log::info!("android controller: search top result tapped");
+        });
+        window.global::<Search>().on_song_clicked(|row| {
+            log::info!("android controller: search song {row} tapped");
+        });
+        window.global::<Search>().on_album_clicked(|item| {
+            log::info!("android controller: search album {item} tapped");
+        });
+        window.global::<Search>().on_artist_clicked(|item| {
+            log::info!("android controller: search artist {item} tapped");
+        });
+        window.global::<Search>().on_playlist_clicked(|item| {
+            log::info!("android controller: search playlist {item} tapped");
+        });
+        window.global::<Search>().on_podcast_clicked(|item| {
+            log::info!("android controller: search podcast {item} tapped");
+        });
+        window.global::<Search>().on_video_clicked(|row| {
+            log::info!("android controller: search video {row} tapped");
+        });
+        window.global::<Search>().on_episode_clicked(|row| {
+            log::info!("android controller: search episode {row} tapped");
+        });
         // The album/playlist/artist pages (task 15) and playback (tasks 18-22) consume
         // these taps; until then they are logged, so the bridge is visible on the device.
         window.global::<Home>().on_shelf_item_clicked(|shelf, item| {
@@ -393,7 +510,11 @@ fn android_main(app: slint::android::AndroidApp) {
         let mut artwork_pending = false;
         let mut artwork_quiet_since = std::time::Instant::now();
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
-            let changed = controller.drain();
+            let drained = controller.drain();
+            // The search box's debounce is a deadline in the controller, not a second
+            // timer: this same tick sends its `Req::Suggest` once the pause has passed.
+            let ticked = controller.tick();
+            let changed = drained || ticked;
             if images.take_dirty() {
                 artwork_pending = true;
                 artwork_quiet_since = std::time::Instant::now();
@@ -405,6 +526,7 @@ fn android_main(app: slint::android::AndroidApp) {
                 if let Some(window) = weak.upgrade() {
                     publish_home(&window, &controller, &images);
                     publish_explore(&window, &controller, &images);
+                    publish_search(&window, &controller, &images);
                 }
             }
         });
@@ -651,6 +773,96 @@ fn publish_explore(
 /// same way (`Color32::from_rgb`), so a mood's stripe is always opaque.
 fn argb_color(argb: u32) -> slint::Color {
     slint::Color::from_rgb_u8((argb >> 16) as u8, (argb >> 8) as u8, argb as u8)
+}
+
+/// One card of a controller view as a Slint shelf item, sharing the decoded artwork
+/// through the caller's cache.
+fn card_item(
+    card: &ytm_rs::android::controller::HomeCardView,
+    images: &ytm_rs::android::images::ImagePipeline,
+    cache: &mut HashMap<(Option<String>, u32), slint::Image>,
+    px: u32,
+) -> ShelfItem {
+    ShelfItem {
+        title: card.title.as_str().into(),
+        subtitle: card.subtitle.as_str().into(),
+        artwork: cached_artwork(cache, images, card.thumb.as_deref(), px),
+    }
+}
+
+/// One song of a controller view as a Slint row, artwork included.
+fn row_item(
+    row: &ytm_rs::android::controller::HomeRowView,
+    images: &ytm_rs::android::images::ImagePipeline,
+    cache: &mut HashMap<(Option<String>, u32), slint::Image>,
+) -> RowItem {
+    RowItem {
+        title: row.title.as_str().into(),
+        artist: row.artist.as_str().into(),
+        duration: row.duration.as_str().into(),
+        artwork: cached_artwork(cache, images, row.thumb.as_deref(), 48),
+    }
+}
+
+fn card_items(
+    cards: &[ytm_rs::android::controller::HomeCardView],
+    images: &ytm_rs::android::images::ImagePipeline,
+    cache: &mut HashMap<(Option<String>, u32), slint::Image>,
+) -> Vec<ShelfItem> {
+    cards.iter().map(|card| card_item(card, images, cache, 144)).collect()
+}
+
+fn row_items(
+    rows: &[ytm_rs::android::controller::HomeRowView],
+    images: &ytm_rs::android::images::ImagePipeline,
+    cache: &mut HashMap<(Option<String>, u32), slint::Image>,
+) -> Vec<RowItem> {
+    rows.iter().map(|row| row_item(row, images, cache)).collect()
+}
+
+/// Writes the controller's Search view into the `Search` global (task 14): the box's
+/// text, the debounced suggestions (with the account's recents), the result tabs' scope
+/// and the sections. Like Home and Explore, artwork is shared through a local cache.
+fn publish_search(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let view = controller.search();
+    let search = window.global::<Search>();
+    // The field is two-way bound to this property; writing the same text back would
+    // fight the cursor, so it is only written when it actually changed (a clear, a
+    // submit's trim, or a picked suggestion).
+    if search.get_query().as_str() != view.query.as_str() {
+        search.set_query(view.query.as_str().into());
+    }
+    search.set_editing(view.editing);
+    search.set_has_results(view.has_results);
+    search.set_signed_in(view.signed_in);
+    search.set_scope(view.scope);
+    search.set_loading(view.results.loading);
+    search.set_error(view.results.error.clone().unwrap_or_default().into());
+    search.set_empty(view.is_empty());
+
+    let mut cache = HashMap::new();
+    let terms: Vec<SuggestTerm> = view
+        .suggestions
+        .iter()
+        .map(|term| SuggestTerm { text: term.text.as_str().into(), removable: term.removable })
+        .collect();
+    search.set_suggestions(ModelRc::new(VecModel::from(terms)));
+    search.set_hits(ModelRc::new(VecModel::from(card_items(&view.hits, images, &mut cache))));
+
+    let top: Vec<ShelfItem> =
+        view.results.top.iter().map(|card| card_item(card, images, &mut cache, 144)).collect();
+    search.set_top_items(ModelRc::new(VecModel::from(top)));
+    search.set_songs(ModelRc::new(VecModel::from(row_items(&view.results.songs, images, &mut cache))));
+    search.set_albums(ModelRc::new(VecModel::from(card_items(&view.results.albums, images, &mut cache))));
+    search.set_artists(ModelRc::new(VecModel::from(card_items(&view.results.artists, images, &mut cache))));
+    search.set_playlists(ModelRc::new(VecModel::from(card_items(&view.results.playlists, images, &mut cache))));
+    search.set_podcasts(ModelRc::new(VecModel::from(card_items(&view.results.podcasts, images, &mut cache))));
+    search.set_videos(ModelRc::new(VecModel::from(row_items(&view.results.videos, images, &mut cache))));
+    search.set_episodes(ModelRc::new(VecModel::from(row_items(&view.results.episodes, images, &mut cache))));
 }
 
 /// Fills task 11's virtualised list (`Home.list-rows`) from the controller. Like Home, it

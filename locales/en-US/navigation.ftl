@@ -62,3 +62,9 @@ nav-no-uploads = No uploads yet
 nav-open-folder = Open folder
 nav-offline-downloads = Songs saved on this computer. They play from their files, so they work offline and without signing in.
 nav-no-downloads = No downloads yet. Download a song from its ⋯ menu, or a whole album or playlist from its page.
+
+### The Android search tab (task 14). The section titles reuse the navigation ids
+### above; only the recent-searches header and the "all of YouTube Music" scope tab
+### are new.
+android-search-recents = Recent searches
+android-search-scope-all = All

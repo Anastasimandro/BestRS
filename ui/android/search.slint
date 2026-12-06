@@ -1,0 +1,587 @@
+// Search (task 14). The box, the debounced suggestion panel with the account's recent
+// searches, the result tabs and the results themselves. Rust owns the data
+// (src/android/controller.rs, `SearchState`) and writes it into the `Search` global;
+// this file only lays it out and sends taps back as callbacks.
+//
+// Every visible string is an in-property filled through tr! by the cdylib; every colour
+// is a Palette token (07 §7.4). The box uses the builtin `TextInput` directly instead of
+// the styled `LineEdit` widget, so the field keeps the Refine pill shape and the app's
+// own placeholder rather than a style's chrome.
+
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+import { Glyph, IconButton, TextButton } from "components/common.slint";
+import { ShelfItem, RowItem } from "components/types.slint";
+import { Chip } from "components/chip.slint";
+import { Shelf } from "components/shelf.slint";
+import { TrackRow } from "components/track-row.slint";
+
+// One suggestion row. `removable` marks a past search of the signed-in account: the
+// delete button reports the row by index, so the token that removes it never leaves Rust.
+export struct SuggestTerm {
+    text: string,
+    removable: bool,
+}
+
+export global Search {
+    // The box's text. Two-way with the TextInput: typing writes it and Rust writes it
+    // back on clear/submit, so the field and the state cannot drift. `in-out` because the
+    // TextInput edits it.
+    in-out property <string> query;
+    // The suggestion panel is the one on screen (the box is being edited).
+    in property <bool> editing: true;
+    // A search was submitted: the results panel may be shown.
+    in property <bool> has-results: false;
+    // The result scope tabs only exist signed in, like the desktop's.
+    in property <bool> signed-in: false;
+    // 0 all of YouTube Music, 1 the account's library, 2 its uploads.
+    in property <int> scope: 0;
+
+    in property <bool> loading: false;
+    in property <string> error;
+    // The results finished and every section is empty.
+    in property <bool> empty: false;
+
+    in property <[SuggestTerm]> suggestions;
+    in property <[ShelfItem]> hits;
+    in property <[ShelfItem]> top-items;
+    in property <[RowItem]> songs;
+    in property <[ShelfItem]> albums;
+    in property <[ShelfItem]> artists;
+    in property <[ShelfItem]> playlists;
+    in property <[ShelfItem]> podcasts;
+    in property <[RowItem]> videos;
+    in property <[RowItem]> episodes;
+
+    // The app's own words, from tr! in Rust. The section titles reuse the desktop's
+    // navigation ids so both screens read the same.
+    in property <string> hint;
+    in property <string> clear-label;
+    in property <string> remove-label;
+    in property <string> recents-label;
+    in property <string> retry-label;
+    in property <string> empty-label;
+    in property <string> no-results-label;
+    in property <string> no-library-label;
+    in property <string> no-upload-label;
+    in property <string> top-label;
+    in property <string> songs-label;
+    in property <string> albums-label;
+    in property <string> artists-label;
+    in property <string> playlists-label;
+    in property <string> podcasts-label;
+    in property <string> videos-label;
+    in property <string> episodes-label;
+    in property <string> scope-all-label;
+    in property <string> scope-library-label;
+    in property <string> scope-uploads-label;
+    in property <string> menu-label;
+
+    // The box changed (the debounce lives in Rust), a query was submitted, the box was
+    // cleared, a recent search's delete button was tapped, a result tab was picked, or a
+    // suggestion/hit/result was tapped.
+    callback input(string);
+    callback submit(string);
+    callback clear();
+    callback forget(int);
+    callback scope-picked(int);
+    callback hit-clicked(int);
+    callback top-clicked();
+    callback song-clicked(int);
+    callback album-clicked(int);
+    callback artist-clicked(int);
+    callback playlist-clicked(int);
+    callback podcast-clicked(int);
+    callback video-clicked(int);
+    callback episode-clicked(int);
+    callback retry();
+}
+
+// The pill-shaped search box: a search glyph, the builtin text input and a clear button.
+// The placeholder is our own Text behind the input rather than the styled LineEdit's,
+// because the builtin TextInput carries no placeholder property (1.19).
+component SearchField inherits Rectangle {
+    in property <string> placeholder;
+    in property <string> clear-label;
+    callback clear();
+    // Enter was pressed; the page submits the query and takes focus away from the box,
+    // which folds the soft keyboard down so the results get the whole page.
+    callback submitted(string);
+
+    height: 52px;
+    border-radius: 26px;
+    background: Palette.surface;
+    border-width: 1px;
+    border-color: Palette.separator;
+    accessible-role: none;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        spacing: 8px;
+
+        Glyph {
+            kind: 8;
+            tint: Palette.text-secondary;
+            cross-axis-self-alignment: center;
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+
+            // The hint sits under the transparent TextInput and only shows while the box
+            // is empty, so the field reads like every other search box.
+            Text {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Palette.text-tertiary;
+                font-size: Typography.body;
+                font-weight: Typography.body-weight;
+                vertical-alignment: center;
+                overflow: elide;
+                wrap: no-wrap;
+                visible: Search.query == "";
+            }
+
+            input := TextInput {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                text <=> Search.query;
+                single-line: true;
+                font-size: Typography.body;
+                color: Palette.text-primary;
+                vertical-alignment: center;
+                edited => {
+                    Search.input(input.text);
+                }
+                accepted => {
+                    root.submitted(input.text);
+                }
+            }
+        }
+
+        if Search.query != "": IconButton {
+            kind: 4;
+            label: root.clear-label;
+            cross-axis-self-alignment: center;
+            clicked => {
+                root.clear();
+            }
+        }
+    }
+}
+
+// One recent search or plain suggestion: the row submits its term, and a past search of
+// the account carries a delete button (the token stays in Rust; the row is named by
+// index).
+component SuggestRow inherits Rectangle {
+    in property <SuggestTerm> term;
+    in property <string> remove-label;
+    callback picked();
+    callback removed();
+
+    height: 56px;
+    accessible-role: none;
+
+    // Behind the layout, so a tap anywhere but the delete button submits the term.
+    row-touch := TouchArea {
+        clicked => {
+            root.picked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 10px;
+
+        Glyph {
+            kind: 8;
+            tint: Palette.text-secondary;
+            cross-axis-self-alignment: center;
+        }
+
+        Text {
+            text: root.term.text;
+            color: Palette.text-primary;
+            font-size: Typography.body;
+            font-weight: Typography.body-weight;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+
+        if root.term.removable: IconButton {
+            kind: 4;
+            label: root.remove-label;
+            clicked => {
+                root.removed();
+            }
+        }
+    }
+}
+
+// A suggested hit (a song, artist, album or video the typed words most likely mean),
+// drawn like a compact track row: 48 dp artwork, title and subtitle.
+component HitRow inherits Rectangle {
+    in property <ShelfItem> item;
+    callback clicked();
+
+    height: 64px;
+    accessible-role: button;
+    accessible-label: root.item.title;
+    accessible-description: root.item.subtitle;
+
+    row-touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        spacing: 12px;
+
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: Palette.radius-m;
+            background: Palette.control-fill;
+            cross-axis-self-alignment: center;
+
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.item.artwork;
+                image-fit: cover;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.item.title;
+                color: Palette.text-primary;
+                font-size: Typography.body;
+                font-weight: Typography.body-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+
+            Text {
+                text: root.item.subtitle;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+    }
+}
+
+export component SearchPage inherits Rectangle {
+    in property <length> safe-top: 0px;
+    background: Palette.background;
+    accessible-role: none;
+
+    // A focus holder for when a query is submitted: moving focus here takes it off the
+    // text input, which hides the soft keyboard so the results are not squeezed. It draws
+    // nothing and is never focused otherwise.
+    submit-focus := FocusScope {
+        width: 1px;
+        height: 1px;
+    }
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-top: root.safe-top + Palette.spacing-unit * 4;
+        padding-left: Palette.spacing-unit * 4;
+        padding-right: Palette.spacing-unit * 4;
+        padding-bottom: Palette.spacing-unit * 2;
+        spacing: Palette.spacing-unit * 3;
+
+        SearchField {
+            placeholder: Search.hint;
+            clear-label: Search.clear-label;
+            clear => {
+                Search.clear();
+            }
+            submitted(text) => {
+                Search.submit(text);
+                submit-focus.focus();
+            }
+        }
+
+        // The panel takes the rest of the page. With the manifest's adjustResize
+        // (05 §4.3) the keyboard shrinks the window, so this rectangle — and the
+        // scroll inside it — stays above the IME instead of under it.
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0;
+            clip: true;
+            accessible-role: none;
+
+            if Search.editing: Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: suggest-body.preferred-height;
+
+                suggest-body := VerticalLayout {
+                    width: parent.width;
+                    padding-bottom: Palette.spacing-unit * 8;
+                    spacing: Palette.spacing-unit;
+
+                    if Search.query == "" && Search.suggestions.length > 0: Text {
+                        text: Search.recents-label;
+                        color: Palette.text-secondary;
+                        font-size: Typography.footnote;
+                        font-weight: 600;
+                    }
+
+                    for suggestion[i] in Search.suggestions: SuggestRow {
+                        term: suggestion;
+                        remove-label: Search.remove-label;
+                        picked => {
+                            Search.submit(suggestion.text);
+                            submit-focus.focus();
+                        }
+                        removed => {
+                            Search.forget(i);
+                        }
+                    }
+
+                    // The likely meanings of what was typed, under the terms, as the
+                    // desktop's dropdown shows them. A tapped hit opens or plays it; those
+                    // destinations are tasks 15-18, logged by the bridge until then.
+                    if Search.hits.length > 0: VerticalLayout {
+                        spacing: 0px;
+                        padding-top: Palette.spacing-unit * 2;
+
+                        for hit[i] in Search.hits: HitRow {
+                            item: hit;
+                            clicked => {
+                                Search.hit-clicked(i);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !Search.editing && Search.has-results: Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: result-body.preferred-height;
+
+                result-body := VerticalLayout {
+                    width: parent.width;
+                    padding-bottom: Palette.spacing-unit * 10;
+                    spacing: Palette.spacing-unit * 5;
+
+                    // The result tabs (YT Music's own): all of it, or only the account's
+                    // library or uploads. Signed out they do not exist, as on the desktop.
+                    if Search.signed-in: HorizontalLayout {
+                        spacing: Palette.spacing-unit * 2;
+                        Chip {
+                            label: Search.scope-all-label;
+                            selected: Search.scope == 0;
+                            clicked => {
+                                Search.scope-picked(0);
+                            }
+                        }
+                        Chip {
+                            label: Search.scope-library-label;
+                            selected: Search.scope == 1;
+                            clicked => {
+                                Search.scope-picked(1);
+                            }
+                        }
+                        Chip {
+                            label: Search.scope-uploads-label;
+                            selected: Search.scope == 2;
+                            clicked => {
+                                Search.scope-picked(2);
+                            }
+                        }
+                    }
+
+                    // Loading: the shape of the content, not a spinner (07 §9).
+                    if Search.loading && !Search.empty: VerticalLayout {
+                        spacing: Palette.spacing-unit * 3;
+                        for i in 6: Rectangle {
+                            height: Math.mod(i, 2) == 0 ? 28px : 140px;
+                            border-radius: Palette.radius-m;
+                            background: Palette.control-fill;
+                        }
+                    }
+
+                    // A failed search says why and offers a retry, never a blank page.
+                    if Search.error != "" && !Search.loading: VerticalLayout {
+                        spacing: Palette.spacing-unit * 3;
+                        Text {
+                            text: Search.error;
+                            color: Palette.text-secondary;
+                            font-size: Typography.subhead;
+                            font-weight: Typography.subhead-weight;
+                            wrap: word-wrap;
+                        }
+                        TextButton {
+                            label: Search.retry-label;
+                            accent: true;
+                            clicked => {
+                                Search.retry();
+                            }
+                        }
+                    }
+
+                    // Nothing found: the message follows the scope tab, as on the desktop.
+                    if Search.empty && Search.scope == 0: Text {
+                        text: Search.no-results-label;
+                        color: Palette.text-secondary;
+                        font-size: Typography.subhead;
+                        font-weight: Typography.subhead-weight;
+                        wrap: word-wrap;
+                    }
+                    if Search.empty && Search.scope == 1: Text {
+                        text: Search.no-library-label;
+                        color: Palette.text-secondary;
+                        font-size: Typography.subhead;
+                        font-weight: Typography.subhead-weight;
+                        wrap: word-wrap;
+                    }
+                    if Search.empty && Search.scope == 2: Text {
+                        text: Search.no-upload-label;
+                        color: Palette.text-secondary;
+                        font-size: Typography.subhead;
+                        font-weight: Typography.subhead-weight;
+                        wrap: word-wrap;
+                    }
+
+                    if Search.top-items.length > 0: Shelf {
+                        title: Search.top-label;
+                        show-see-all: false;
+                        error-label: Search.empty-label;
+                        items: Search.top-items;
+                        item-clicked(idx) => {
+                            Search.top-clicked();
+                        }
+                    }
+
+                    if Search.songs.length > 0: VerticalLayout {
+                        spacing: 0px;
+                        Text {
+                            text: Search.songs-label;
+                            color: Palette.text-primary;
+                            font-size: Typography.section-header;
+                            font-weight: Typography.section-header-weight;
+                        }
+                        for row[i] in Search.songs: TrackRow {
+                            title: row.title;
+                            artist: row.artist;
+                            duration: row.duration;
+                            artwork: row.artwork;
+                            menu-label: Search.menu-label;
+                            clicked => {
+                                Search.song-clicked(i);
+                            }
+                        }
+                    }
+
+                    if Search.artists.length > 0: Shelf {
+                        title: Search.artists-label;
+                        show-see-all: false;
+                        error-label: Search.empty-label;
+                        items: Search.artists;
+                        item-clicked(idx) => {
+                            Search.artist-clicked(idx);
+                        }
+                    }
+
+                    if Search.albums.length > 0: Shelf {
+                        title: Search.albums-label;
+                        show-see-all: false;
+                        error-label: Search.empty-label;
+                        items: Search.albums;
+                        item-clicked(idx) => {
+                            Search.album-clicked(idx);
+                        }
+                    }
+
+                    if Search.videos.length > 0: VerticalLayout {
+                        spacing: 0px;
+                        Text {
+                            text: Search.videos-label;
+                            color: Palette.text-primary;
+                            font-size: Typography.section-header;
+                            font-weight: Typography.section-header-weight;
+                        }
+                        for row[i] in Search.videos: TrackRow {
+                            title: row.title;
+                            artist: row.artist;
+                            duration: row.duration;
+                            artwork: row.artwork;
+                            menu-label: Search.menu-label;
+                            clicked => {
+                                Search.video-clicked(i);
+                            }
+                        }
+                    }
+
+                    if Search.playlists.length > 0: Shelf {
+                        title: Search.playlists-label;
+                        show-see-all: false;
+                        error-label: Search.empty-label;
+                        items: Search.playlists;
+                        item-clicked(idx) => {
+                            Search.playlist-clicked(idx);
+                        }
+                    }
+
+                    if Search.podcasts.length > 0: Shelf {
+                        title: Search.podcasts-label;
+                        show-see-all: false;
+                        error-label: Search.empty-label;
+                        items: Search.podcasts;
+                        item-clicked(idx) => {
+                            Search.podcast-clicked(idx);
+                        }
+                    }
+
+                    if Search.episodes.length > 0: VerticalLayout {
+                        spacing: 0px;
+                        Text {
+                            text: Search.episodes-label;
+                            color: Palette.text-primary;
+                            font-size: Typography.section-header;
+                            font-weight: Typography.section-header-weight;
+                        }
+                        for row[i] in Search.episodes: TrackRow {
+                            title: row.title;
+                            artist: row.artist;
+                            duration: row.duration;
+                            artwork: row.artwork;
+                            menu-label: Search.menu-label;
+                            clicked => {
+                                Search.episode-clicked(i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

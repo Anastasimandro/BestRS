@@ -6,6 +6,7 @@ import { ComponentGallery } from "components/gallery.slint";
 import { ComponentState } from "components/types.slint";
 import { Home, HomePage, TrackListPage } from "home.slint";
 import { ExplorePage, MoodPage } from "explore.slint";
+import { SearchPage } from "search.slint";
 
 // The mini player is components/mini-player.slint from task 10 on: the same pill the
 // gallery exercises, so the shell's debug slot is the real surface playback will drive
@@ -159,7 +160,13 @@ export component Shell inherits FocusScope {
                     vertical-stretch: 1;
                     safe-top: root.safe-top;
                 }
-                if Nav.stack-depth == 0 && Nav.current-tab != 0 && Nav.current-tab != 1: TabRootPlaceholder {
+                // Task 14: the Search tab is a real page — the box, the debounced
+                // suggestions with the account's recents, the result tabs and results.
+                if Nav.stack-depth == 0 && Nav.current-tab == 2: SearchPage {
+                    vertical-stretch: 1;
+                    safe-top: root.safe-top;
+                }
+                if Nav.stack-depth == 0 && Nav.current-tab != 0 && Nav.current-tab != 1 && Nav.current-tab != 2: TabRootPlaceholder {
                     title: [Nav.home-label, Nav.explore-label, Nav.search-label, Nav.library-label][Nav.current-tab];
                     open-label: Nav.open-page-label;
                     safe-top: root.safe-top;

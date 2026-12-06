@@ -11,6 +11,8 @@ fn main() {
     let home_slint = manifest_dir.join("../ui/android/home.slint");
     // Explore, its mood groups and the mood page (task 13).
     let explore_slint = manifest_dir.join("../ui/android/explore.slint");
+    // Search, its suggestion panel and its result tabs (task 14).
+    let search_slint = manifest_dir.join("../ui/android/search.slint");
     let components_dir = manifest_dir.join("../ui/android/components");
     let theme_dir = manifest_dir.join("../ui/android/theme");
     let fonts_dir = manifest_dir.join("../assets/fonts");
@@ -21,6 +23,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", nav_slint.display());
     println!("cargo:rerun-if-changed={}", home_slint.display());
     println!("cargo:rerun-if-changed={}", explore_slint.display());
+    println!("cargo:rerun-if-changed={}", search_slint.display());
     // The component library (task 10): every file under ui/android/components.
     println!("cargo:rerun-if-changed={}", components_dir.display());
     // The typography global and the Inter cuts it embed (task 08).
