@@ -2624,8 +2624,11 @@ mod tests {
         // A new collection is opened while the old one is still streaming.
         let other = PageRef::Album("MPREb_2".into());
         assert!(state.begin(&other));
+        assert!(state.view.rows.is_empty(), "the new page starts empty");
         state.on_more("VL1", 1, &[track("t3", "Stale", None)], false);
-        assert_eq!(state.view.rows.len(), 1, "a page of the collection the user left is dropped");
+        assert!(state.view.rows.is_empty(), "a page of the collection the user left is dropped");
+        state.on_collection(2, &collection("MPREb_2", true, "Another album"), false);
+        assert_eq!(state.view.rows.len(), 1, "the new album's own page shows");
     }
 
     #[test]
