@@ -221,6 +221,24 @@ fn android_main(app: slint::android::AndroidApp) {
         artist.set_similar_label(labels.similar.into());
         artist.set_about_label(labels.about.into());
     }
+    // Task 16's Library strings: the eight tab labels (the desktop's navigation ids), the
+    // filter and sort controls, and the debug demo probe's labels.
+    {
+        let labels = ytm_rs::android::controller::library_labels();
+        let library = window.global::<Library>();
+        library.set_title_label(labels.title.into());
+        library.set_retry_label(labels.retry.into());
+        library.set_sign_in_label(labels.sign_in.into());
+        library.set_filter_hint(labels.filter_hint.into());
+        library.set_clear_label(labels.clear.into());
+        library.set_no_matches_label(labels.no_matches.into());
+        library.set_menu_label(labels.menu.into());
+        library.set_debug_seed_label(labels.debug_seed.into());
+        library.set_debug_empty_label(labels.debug_empty.into());
+        library.set_debug_error_label(labels.debug_error.into());
+        let tabs: Vec<SharedString> = labels.tabs.iter().map(|label| (*label).into()).collect();
+        library.set_tabs(ModelRc::new(VecModel::from(tabs)));
+    }
     {
         let nav = nav.clone();
         let weak = window.as_weak();
@@ -234,6 +252,7 @@ fn android_main(app: slint::android::AndroidApp) {
                 match tab {
                     1 => controller.ensure_explore(),
                     2 => controller.ensure_search(),
+                    3 => controller.ensure_library(),
                     _ => {}
                 }
             }
@@ -244,6 +263,7 @@ fn android_main(app: slint::android::AndroidApp) {
                     publish_search(&window, controller, images);
                     publish_collection(&window, controller, images);
                     publish_artist(&window, controller, images);
+                    publish_library(&window, controller, images);
                 }
             }
         });
@@ -645,6 +665,91 @@ fn android_main(app: slint::android::AndroidApp) {
             });
         }
 
+        // Task 16: the Library. A tab chip switches the tab and asks for its data; the
+        // filter is local and republishes at once; the sort cycles; the retry refetches a
+        // failed tab; a grid card opens its album/playlist, and a song row plays (tasks
+        // 18-22), so rows are logged until then. Downloads come from this phone.
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Library>().on_tab_clicked(move |index| {
+                controller.select_library_tab(index.max(0) as usize);
+                if let Some(window) = weak.upgrade() {
+                    publish_library(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Library>().on_filter_changed(move |text| {
+                controller.set_library_filter(&text);
+                if let Some(window) = weak.upgrade() {
+                    publish_library(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Library>().on_sort_clicked(move || {
+                controller.cycle_library_sort();
+                if let Some(window) = weak.upgrade() {
+                    publish_library(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Library>().on_retry(move || {
+                controller.retry_library();
+                if let Some(window) = weak.upgrade() {
+                    publish_library(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Library>().on_card_clicked(move |item| {
+                if let Some((page, title)) = controller.library_card_page(item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        window.global::<Library>().on_row_clicked(|row| {
+            log::info!("android controller: library song {row} tapped; playback is task 18");
+        });
+        // Task 16's debug probe, debug builds only: fill the Library with local demo items
+        // (or clear/break the current tab) so the filter, the sort and the states can be
+        // exercised on the phone before login (task 23) gives the tabs real data.
+        #[cfg(debug_assertions)]
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Library>().on_debug_seed(move || {
+                controller.seed_library_demo();
+                if let Some(window) = weak.upgrade() {
+                    publish_library(&window, &controller, &images);
+                }
+            });
+        }
+        #[cfg(debug_assertions)]
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Library>().on_debug_empty(move || {
+                controller.library_demo_empty();
+                if let Some(window) = weak.upgrade() {
+                    publish_library(&window, &controller, &images);
+                }
+            });
+        }
+        #[cfg(debug_assertions)]
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Library>().on_debug_error(move || {
+                controller.library_demo_error();
+                if let Some(window) = weak.upgrade() {
+                    publish_library(&window, &controller, &images);
+                }
+            });
+        }
+
         // Task 11's on-device proof: 5,000 rows through the virtualised list. Debug builds
         // only, like the probes above; release never lays the button out nor wires this.
         #[cfg(debug_assertions)]
@@ -725,6 +830,7 @@ fn android_main(app: slint::android::AndroidApp) {
                     publish_search(&window, &controller, &images);
                     publish_collection(&window, &controller, &images);
                     publish_artist(&window, &controller, &images);
+                    publish_library(&window, &controller, &images);
                 }
             }
         });
@@ -1139,6 +1245,65 @@ fn publish_artist(
     artist.set_library(ModelRc::new(VecModel::from(card_items(&view.library, images, &mut cache))));
     artist.set_playlists(ModelRc::new(VecModel::from(card_items(&view.playlists, images, &mut cache))));
     artist.set_similar(ModelRc::new(VecModel::from(card_items(&view.similar, images, &mut cache))));
+}
+
+/// Writes the controller's Library view into the `Library` global (task 16): the eight
+/// tabs, the local filter and sort, the per-tab state and the items. The grid's cards are
+/// paired into two-card rows for the virtualised list; artwork goes through the pipeline
+/// like every other picture.
+fn publish_library(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let view = controller.library();
+    let library = window.global::<Library>();
+    library.set_selected_tab(view.tab);
+    library.set_loading(view.loading);
+    library.set_error(view.error.unwrap_or_default().into());
+    library.set_signed_out(view.signed_out);
+    library.set_grid(view.grid);
+    // The field is two-way bound to this property; writing the same text back would fight
+    // the cursor, so it is only written when it actually changed (a tab switch, a clear).
+    if library.get_filter().as_str() != view.filter.as_str() {
+        library.set_filter(view.filter.as_str().into());
+    }
+    library.set_shown(view.shown as i32);
+    library.set_total(view.total as i32);
+    library.set_empty(view.empty);
+    library.set_no_matches(view.no_matches);
+    library.set_empty_label(view.empty_label.into());
+    library.set_sort_label(ytm_rs::android::controller::library_sort_label(view.sort).into());
+    library.set_filter_count(ytm_rs::android::controller::library_filter_count(view.shown, view.total).into());
+
+    let mut cache = HashMap::new();
+    let rows: Vec<RowItem> = view.rows.iter().map(|row| row_item(row, images, &mut cache)).collect();
+    library.set_rows(ModelRc::new(VecModel::from(rows)));
+
+    let grid_rows: Vec<LibGridRow> = view
+        .cards
+        .chunks(2)
+        .map(|pair| {
+            let left = &pair[0];
+            let right = pair.get(1);
+            let left_artwork = cached_artwork(&mut cache, images, left.thumb.as_deref(), 168);
+            let right_title: SharedString = right.map(|card| card.title.as_str().into()).unwrap_or_default();
+            let right_subtitle: SharedString = right.map(|card| card.subtitle.as_str().into()).unwrap_or_default();
+            let right_artwork = right
+                .map(|card| cached_artwork(&mut cache, images, card.thumb.as_deref(), 168))
+                .unwrap_or_default();
+            LibGridRow {
+                left_title: left.title.as_str().into(),
+                left_subtitle: left.subtitle.as_str().into(),
+                left_artwork,
+                right_title,
+                right_subtitle,
+                right_artwork,
+                has_right: right.is_some(),
+            }
+        })
+        .collect();
+    library.set_grid_rows(ModelRc::new(VecModel::from(grid_rows)));
 }
 
 /// One decoded picture for a page header (album art, artist banner), through the pipeline.

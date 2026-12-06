@@ -1,0 +1,469 @@
+// Library (task 16). The eight tabs of the phone's Library, the local filter and sort,
+// and the per-tab empty/error states. Rust owns the data (src/android/controller.rs,
+// `LibraryState`) and writes it into the `Library` global; this file only lays it out and
+// sends taps back as callbacks.
+//
+// Every visible string is an in-property filled through tr! by the cdylib, and every
+// colour is a Palette token (07 §7.4). The grid tabs are a virtualised ListView of
+// two-card rows; the list tabs are the same TrackRow the album and playlist pages use.
+
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+// ListView is Slint's virtualised list (std-widgets), the same mechanism as the album,
+// playlist and Home lists; its looks are the app's own LibCard and TrackRow delegates.
+import { ListView } from "std-widgets.slint";
+import { RowItem } from "components/types.slint";
+import { TrackRow } from "components/track-row.slint";
+import { Chip } from "components/chip.slint";
+import { Glyph, IconButton, TextButton } from "components/common.slint";
+
+// One row of the artwork grid: up to two cards. Flattened (rather than nesting the card
+// struct) so Slint and Rust move plain fields; the last row of an odd list has `has-right`
+// false and a spacer so its single card still sits in the left column.
+export struct LibGridRow {
+    left-title: string,
+    left-subtitle: string,
+    left-artwork: image,
+    right-title: string,
+    right-subtitle: string,
+    right-artwork: image,
+    has-right: bool,
+}
+
+export global Library {
+    in property <string> title-label;
+    in property <string> retry-label;
+    in property <string> sign-in-label;
+    in property <string> filter-hint;
+    in property <string> clear-label;
+    in property <string> no-matches-label;
+    in property <string> menu-label;
+    in property <string> empty-label;
+    in property <string> sort-label;
+    in property <string> filter-count;
+    in property <[string]> tabs;
+    in property <int> selected-tab: 0;
+
+    // The filter box. Two-way with its TextInput (as the Search box): typing writes it and
+    // Rust writes it back on a tab change or a clear.
+    in-out property <string> filter;
+
+    // The current tab's data and state.
+    in property <bool> loading: false;
+    in property <string> error;
+    in property <bool> signed-out: false;
+    in property <bool> grid: false;
+    in property <bool> empty: false;
+    in property <bool> no-matches: false;
+    in property <int> shown: 0;
+    in property <int> total: 0;
+    in property <[LibGridRow]> grid-rows;
+    in property <[RowItem]> rows;
+
+    // Debug builds only: the local demo probe's labels and buttons.
+    in property <string> debug-seed-label;
+    in property <string> debug-empty-label;
+    in property <string> debug-error-label;
+
+    callback tab-clicked(int);
+    callback filter-changed(string);
+    callback sort-clicked();
+    callback retry();
+    callback card-clicked(int);
+    callback row-clicked(int);
+    callback debug-seed();
+    callback debug-empty();
+    callback debug-error();
+}
+
+// One artwork card of the grid: a square cover, the title and the subtitle under it. The
+// fixed size (152 dp) keeps the ListView delegate a constant height, which is what a
+// virtualised list needs; two of them fit the 360 dp minimum width (10 §9).
+component LibCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> artwork;
+    callback clicked();
+
+    width: 152px;
+    height: 194px;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-description: root.subtitle;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 152px;
+        height: 152px;
+        border-radius: Palette.radius-m;
+        background: Palette.control-fill;
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.artwork;
+            image-fit: cover;
+            accessible-role: none;
+        }
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            border-radius: Palette.radius-m;
+            background: Palette.control-fill;
+            opacity: touch.pressed ? 0.55 : 0.0;
+            animate opacity { duration: 120ms; }
+        }
+    }
+
+    Text {
+        x: 0;
+        y: 160px;
+        width: 152px;
+        text: root.title;
+        color: Palette.text-primary;
+        font-size: Typography.subhead;
+        font-weight: 600;
+        overflow: elide;
+        wrap: no-wrap;
+    }
+
+    Text {
+        x: 0;
+        y: 180px;
+        width: 152px;
+        text: root.subtitle;
+        color: Palette.text-secondary;
+        font-size: Typography.caption;
+        font-weight: Typography.caption-weight;
+        overflow: elide;
+        wrap: no-wrap;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The pill filter box: a search glyph, the builtin text input (with our own placeholder)
+// and a clear button. The filter is local, so every keystroke narrows the list at once.
+component FilterField inherits Rectangle {
+    in property <string> placeholder;
+    in property <string> clear-label;
+    callback clear();
+    callback changed(string);
+
+    height: 48px;
+    border-radius: 24px;
+    background: Palette.surface;
+    border-width: 1px;
+    border-color: Palette.separator;
+    accessible-role: none;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 4px;
+        spacing: 8px;
+
+        Glyph {
+            kind: 8;
+            tint: Palette.text-secondary;
+            cross-axis-self-alignment: center;
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+
+            // The hint sits under the transparent TextInput and only shows while the
+            // field is empty (the builtin TextInput has no placeholder of its own, 1.19).
+            Text {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Palette.text-tertiary;
+                font-size: Typography.body;
+                font-weight: Typography.body-weight;
+                vertical-alignment: center;
+                overflow: elide;
+                wrap: no-wrap;
+                visible: Library.filter == "";
+            }
+
+            input := TextInput {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                text <=> Library.filter;
+                single-line: true;
+                font-size: Typography.body;
+                color: Palette.text-primary;
+                vertical-alignment: center;
+                edited => {
+                    root.changed(input.text);
+                }
+            }
+        }
+
+        if Library.filter != "": IconButton {
+            kind: 4;
+            label: root.clear-label;
+            cross-axis-self-alignment: center;
+            clicked => {
+                root.clear();
+            }
+        }
+    }
+}
+
+export component LibraryPage inherits Rectangle {
+    in property <length> safe-top: 0px;
+    // Debug builds only: the local demo probe, so filter/sort/states can be seen before
+    // login (task 23). Release never sets the flag and never lays the probe out.
+    in property <bool> debug-controls: false;
+
+    background: Palette.background;
+    accessible-role: none;
+
+    // The data states are exclusive: one of them, or the items.
+    property <bool> has-content: !Library.signed-out && !Library.loading && Library.error == ""
+        && !Library.empty && !Library.no-matches;
+
+    VerticalLayout {
+        padding-top: root.safe-top + Palette.spacing-unit * 4;
+        padding-left: Palette.spacing-unit * 4;
+        padding-right: Palette.spacing-unit * 4;
+        padding-bottom: Palette.spacing-unit * 2;
+        spacing: Palette.spacing-unit * 2;
+
+        Text {
+            text: Library.title-label;
+            color: Palette.text-primary;
+            font-size: Typography.large-title;
+            font-weight: Typography.large-title-weight;
+        }
+
+        // The eight tabs, in a horizontal scroller so a narrow phone can still reach the
+        // last one. Tapping the tab already on screen refreshes it (Rust decides).
+        if Library.tabs.length > 0: Flickable {
+            height: 48px;
+            interactive: true;
+            content-width: tabs-row.preferred-width;
+            content-height: self.height;
+
+            tabs-row := HorizontalLayout {
+                height: 48px;
+                spacing: Palette.spacing-unit * 2;
+                for label[i] in Library.tabs: Chip {
+                    label: label;
+                    selected: i == Library.selected-tab;
+                    clicked => {
+                        Library.tab-clicked(i);
+                    }
+                }
+            }
+        }
+
+        // The local filter and the sort cycle. Both are answered in Rust on the spot.
+        HorizontalLayout {
+            spacing: Palette.spacing-unit * 2;
+
+            FilterField {
+                horizontal-stretch: 1;
+                placeholder: Library.filter-hint;
+                clear-label: Library.clear-label;
+                clear => {
+                    Library.filter-changed("");
+                }
+                changed(text) => {
+                    Library.filter-changed(text);
+                }
+            }
+
+            TextButton {
+                label: Library.sort-label;
+                clicked => {
+                    Library.sort-clicked();
+                }
+            }
+        }
+
+        // "3 of 12" while a filter is narrowing the tab (useful, and the on-device proof
+        // that the match is local and instant).
+        if Library.filter != "" && root.has-content: Text {
+            text: Library.filter-count;
+            color: Palette.text-tertiary;
+            font-size: Typography.caption;
+            font-weight: Typography.caption-weight;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0;
+            clip: true;
+            accessible-role: none;
+
+            VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                padding-bottom: Palette.spacing-unit * 6;
+
+                // The account tabs need an account; Downloads does not, and shows its own
+                // empty state instead.
+                if Library.signed-out: Text {
+                    text: Library.sign-in-label;
+                    color: Palette.text-secondary;
+                    font-size: Typography.subhead;
+                    font-weight: Typography.subhead-weight;
+                    wrap: word-wrap;
+                }
+
+                // Loading: the shape of the content, not a spinner (07 §9).
+                if Library.loading: VerticalLayout {
+                    spacing: Palette.spacing-unit * 3;
+                    for i in 6: Rectangle {
+                        height: Math.mod(i, 2) == 0 ? 28px : 140px;
+                        border-radius: Palette.radius-m;
+                        background: Palette.control-fill;
+                    }
+                }
+
+                // The first load failed: say why and offer a retry, never a blank page.
+                if Library.error != "": VerticalLayout {
+                    spacing: Palette.spacing-unit * 3;
+                    Text {
+                        text: Library.error;
+                        color: Palette.text-secondary;
+                        font-size: Typography.subhead;
+                        font-weight: Typography.subhead-weight;
+                        wrap: word-wrap;
+                    }
+                    TextButton {
+                        label: Library.retry-label;
+                        accent: true;
+                        clicked => {
+                            Library.retry();
+                        }
+                    }
+                }
+
+                if Library.empty: Text {
+                    text: Library.empty-label;
+                    color: Palette.text-secondary;
+                    font-size: Typography.subhead;
+                    font-weight: Typography.subhead-weight;
+                    wrap: word-wrap;
+                }
+
+                if Library.no-matches: Text {
+                    text: Library.no-matches-label;
+                    color: Palette.text-secondary;
+                    font-size: Typography.subhead;
+                    font-weight: Typography.subhead-weight;
+                    wrap: word-wrap;
+                }
+
+                // The grid tabs: a virtualised ListView of two-card rows.
+                if root.has-content && Library.grid: Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 0;
+
+                    ListView {
+                        width: parent.width;
+                        height: parent.height;
+                        for grid-row[i] in Library.grid-rows: Rectangle {
+                            // A ListView delegate is not stretched to the list width by itself.
+                            width: parent.width;
+                            height: 204px;
+
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 10px;
+
+                                LibCard {
+                                    title: grid-row.left-title;
+                                    subtitle: grid-row.left-subtitle;
+                                    artwork: grid-row.left-artwork;
+                                    clicked => {
+                                        Library.card-clicked(i * 2);
+                                    }
+                                }
+
+                                if grid-row.has-right: LibCard {
+                                    title: grid-row.right-title;
+                                    subtitle: grid-row.right-subtitle;
+                                    artwork: grid-row.right-artwork;
+                                    clicked => {
+                                        Library.card-clicked(i * 2 + 1);
+                                    }
+                                }
+
+                                // An odd list's last row keeps its single card in the left
+                                // column instead of centring it.
+                                if !grid-row.has-right: Rectangle {
+                                    width: 152px;
+                                    height: 1px;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // The list tabs: songs, history, uploads and downloads, the same TrackRow
+                // every list uses.
+                if root.has-content && !Library.grid: Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 0;
+
+                    ListView {
+                        width: parent.width;
+                        height: parent.height;
+                        for row[i] in Library.rows: TrackRow {
+                            width: parent.width;
+                            title: row.title;
+                            artist: row.artist;
+                            duration: row.duration;
+                            artwork: row.artwork;
+                            menu-label: Library.menu-label;
+                            clicked => {
+                                Library.row-clicked(i);
+                            }
+                        }
+                    }
+                }
+
+                // The local demo probe of task 16 (debug builds only): fill every tab with
+                // demo items, or clear/break the current one, so the filter, the sort and
+                // the empty/error states can be exercised on the phone.
+                if root.debug-controls: VerticalLayout {
+                    spacing: Palette.spacing-unit;
+                    TextButton {
+                        label: Library.debug-seed-label;
+                        clicked => {
+                            Library.debug-seed();
+                        }
+                    }
+                    TextButton {
+                        label: Library.debug-empty-label;
+                        clicked => {
+                            Library.debug-empty();
+                        }
+                    }
+                    TextButton {
+                        label: Library.debug-error-label;
+                        clicked => {
+                            Library.debug-error();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

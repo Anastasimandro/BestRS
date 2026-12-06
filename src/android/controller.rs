@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 
 use crossbeam_channel::Receiver;
 
-use crate::backend::{ArtistPage, Backend, Collection, Req, Resp, SearchResults};
+use crate::backend::{ArtistPage, Backend, Collection, Library, Req, Resp, SearchResults};
 use crate::model::{Card, Shelf, ShelfKind, Target, Thumb, Track};
 
 /// The four tabs of the shell, in tab-bar order (R5: Home, Explore/Moods, Search,
@@ -1375,6 +1375,669 @@ impl ArtistState {
     }
 }
 
+// --------------------------------------------------------------- Library (task 16)
+
+/// The eight tabs of the phone's Library, in the order the tab row draws them. The
+/// desktop splits its library into nine (Liked Music and the songs saved to the library
+/// apart); YouTube Music's phone app shows one Songs tab, and the plan's R5/01 §2 names
+/// eight. Each tab is the account's data except Downloads, which is local and works
+/// signed out (D9).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LibTab {
+    #[default]
+    Playlists,
+    /// The songs saved to the library (`ytm::LIBRARY_SONGS`), streamed like any playlist.
+    Songs,
+    Albums,
+    Artists,
+    Podcasts,
+    History,
+    Uploads,
+    /// Songs saved on this phone. Local: no request, and it works without an account.
+    Downloads,
+}
+
+pub const LIB_TAB_COUNT: usize = 8;
+
+impl LibTab {
+    pub const ALL: [Self; LIB_TAB_COUNT] = [
+        Self::Playlists,
+        Self::Songs,
+        Self::Albums,
+        Self::Artists,
+        Self::Podcasts,
+        Self::History,
+        Self::Uploads,
+        Self::Downloads,
+    ];
+
+    /// The tab's position in [`LibTab::ALL`] and in the page's chip row.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The tabs drawn as artwork grids; the rest are track lists.
+    pub fn is_grid(self) -> bool {
+        matches!(self, Self::Playlists | Self::Albums | Self::Artists | Self::Podcasts)
+    }
+
+    /// The chip's label, through `tr!` like every string the app shows.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Playlists => crate::tr!("nav-playlists"),
+            Self::Songs => crate::tr!("nav-songs"),
+            Self::Albums => crate::tr!("nav-albums"),
+            Self::Artists => crate::tr!("nav-artists"),
+            Self::Podcasts => crate::tr!("nav-podcasts"),
+            Self::History => crate::tr!("nav-history"),
+            Self::Uploads => crate::tr!("nav-uploads"),
+            Self::Downloads => crate::tr!("settings-downloads"),
+        }
+    }
+
+    /// The line an empty tab says. Downloads and Uploads explain what they hold; the
+    /// account tabs share the generic "nothing here yet".
+    fn empty_label(self) -> &'static str {
+        match self {
+            Self::Uploads => crate::tr!("nav-no-uploads"),
+            Self::Downloads => crate::tr!("nav-no-downloads"),
+            _ => crate::tr!("nav-empty"),
+        }
+    }
+}
+
+/// How the current tab's items are ordered. Recent is the order YouTube Music sent
+/// (newest first for history/downloads); the title orders are the local sort. The phone
+/// library keeps one order across its tabs, as the tab row is the same control.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LibSort {
+    #[default]
+    Recent,
+    Title,
+    TitleDesc,
+}
+
+impl LibSort {
+    fn next(self) -> Self {
+        match self {
+            Self::Recent => Self::Title,
+            Self::Title => Self::TitleDesc,
+            Self::TitleDesc => Self::Recent,
+        }
+    }
+
+    fn code(self) -> i32 {
+        match self {
+            Self::Recent => 0,
+            Self::Title => 1,
+            Self::TitleDesc => 2,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Recent => crate::tr!("android-library-sort-recent"),
+            Self::Title => crate::tr!("android-library-sort-az"),
+            Self::TitleDesc => crate::tr!("android-library-sort-za"),
+        }
+    }
+}
+
+/// What a tab has to ask the backend for (Downloads asks nothing: it is local). Pure
+/// data, so [`LibraryState`] stays free of `Req` and is host-tested (02 §12).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LibRequest {
+    /// Playlists, albums, artists and podcasts arrive together.
+    Library,
+    /// The library songs' first page; the value is the load epoch.
+    Songs(u64),
+    History,
+    Uploads,
+}
+
+/// The Library in the shape the page binds: the current tab, its state, and the items
+/// after the local filter and sort. `cards` is filled for a grid tab, `rows` for a list
+/// tab; the other stays empty.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LibraryView {
+    pub tab: i32,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// The account tabs need an account; Downloads does not.
+    pub signed_out: bool,
+    /// The current tab draws artwork cards (an album/playlist grid) instead of rows.
+    pub grid: bool,
+    pub filter: String,
+    pub sort: i32,
+    /// What the filter left, and how many the tab had before it.
+    pub shown: usize,
+    pub total: usize,
+    /// The tab finished loading and holds nothing (the empty state).
+    pub empty: bool,
+    /// The tab holds items but the filter matches none (a different message).
+    pub no_matches: bool,
+    /// The empty tab's own line (generic, uploads or downloads).
+    pub empty_label: String,
+    pub cards: Vec<HomeCardView>,
+    pub rows: Vec<HomeRowView>,
+}
+
+/// The Library's state (task 16): the eight tabs' data, the local filter and sort, and
+/// the per-tab empty/error state. Pure Rust — no Slint, no JNI — so the filter, the sort
+/// and the stale-answer guards run in the normal host suite.
+#[derive(Default)]
+pub struct LibraryState {
+    tab: LibTab,
+    filter: String,
+    sort: LibSort,
+    /// An account's data is shown. Fed by `Resp::LoggedIn` (or the debug demo).
+    signed_in: bool,
+    playlists: Vec<HomeCardView>,
+    songs: Vec<HomeRowView>,
+    albums: Vec<HomeCardView>,
+    artists: Vec<HomeCardView>,
+    podcasts: Vec<HomeCardView>,
+    history: Vec<HomeRowView>,
+    uploads: Vec<HomeRowView>,
+    downloads: Vec<HomeRowView>,
+    loading: [bool; LIB_TAB_COUNT],
+    loaded: [bool; LIB_TAB_COUNT],
+    error: [Option<String>; LIB_TAB_COUNT],
+    /// The epoch of the newest library-songs request; an older `Resp::Collection` is stale.
+    songs_load: u64,
+    /// The current tab after the filter and sort. Recomputed on every change, never on
+    /// `view()`: that is what makes filtering instant and a repaint cheap.
+    shown_cards: Vec<HomeCardView>,
+    shown_rows: Vec<HomeRowView>,
+}
+
+impl LibraryState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn tab(&self) -> LibTab {
+        self.tab
+    }
+
+    /// The Library tab was shown (from the shell): open the tab it last had. A refreshed
+    /// visit keeps the data it already has; a first visit asks for it.
+    pub fn open(&mut self, tab: LibTab, downloads: &[Track]) -> Option<LibRequest> {
+        self.tab = tab;
+        self.filter.clear();
+        // The tab changed, so the shown list is the new tab's (possibly already-loaded)
+        // items, before any request goes out.
+        self.refresh_shown();
+        self.ensure(downloads)
+    }
+
+    /// A tab chip was tapped. Tapping the tab already on screen refreshes it, as the
+    /// desktop does; another tab opens with its data (or starts its request).
+    pub fn select(&mut self, tab: LibTab, downloads: &[Track]) -> Option<LibRequest> {
+        let same = self.tab == tab;
+        self.tab = tab;
+        self.filter.clear();
+        self.refresh_shown();
+        if same {
+            self.begin(tab, downloads)
+        } else {
+            self.ensure(downloads)
+        }
+    }
+
+    /// Sends the first request for the current tab when it has none and none is on the
+    /// way. Downloads are read locally and never request anything.
+    fn ensure(&mut self, downloads: &[Track]) -> Option<LibRequest> {
+        if self.tab == LibTab::Downloads {
+            self.set_downloads(downloads);
+            return None;
+        }
+        if !self.signed_in || self.loaded[self.tab.index()] || self.loading[self.tab.index()] {
+            return None;
+        }
+        self.begin(self.tab, downloads)
+    }
+
+    fn begin(&mut self, tab: LibTab, downloads: &[Track]) -> Option<LibRequest> {
+        match tab {
+            LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts => {
+                // One request fills the four grid tabs; each answers independently and
+                // reports its own failure, so all four are marked loading.
+                for t in [LibTab::Playlists, LibTab::Albums, LibTab::Artists, LibTab::Podcasts] {
+                    self.loading[t.index()] = true;
+                    self.error[t.index()] = None;
+                }
+                Some(LibRequest::Library)
+            }
+            LibTab::Songs => {
+                self.songs_load += 1;
+                self.loading[tab.index()] = true;
+                self.error[tab.index()] = None;
+                Some(LibRequest::Songs(self.songs_load))
+            }
+            LibTab::History => {
+                self.loading[tab.index()] = true;
+                self.error[tab.index()] = None;
+                Some(LibRequest::History)
+            }
+            LibTab::Uploads => {
+                self.loading[tab.index()] = true;
+                self.error[tab.index()] = None;
+                Some(LibRequest::Uploads)
+            }
+            LibTab::Downloads => {
+                self.set_downloads(downloads);
+                None
+            }
+        }
+    }
+
+    /// The retry button of a failed tab: asks for the current tab again. The debug error
+    /// probe uses the same path.
+    pub fn retry(&mut self, downloads: &[Track]) -> Option<LibRequest> {
+        if self.tab == LibTab::Downloads {
+            self.set_downloads(downloads);
+            return None;
+        }
+        if !self.signed_in {
+            return None;
+        }
+        self.begin(self.tab, downloads)
+    }
+
+    pub fn set_filter(&mut self, text: &str) {
+        if self.filter == text {
+            return;
+        }
+        self.filter = text.to_owned();
+        self.refresh_shown();
+    }
+
+    pub fn cycle_sort(&mut self) {
+        self.sort = self.sort.next();
+        self.refresh_shown();
+    }
+
+    /// The account signed in or out. The account tabs' data goes with it; Downloads stay
+    /// (they are files on this phone and work signed out too).
+    pub fn on_logged_in(&mut self, on: bool) {
+        if self.signed_in == on {
+            return;
+        }
+        self.signed_in = on;
+        self.clear_account();
+    }
+
+    fn clear_account(&mut self) {
+        self.playlists.clear();
+        self.songs.clear();
+        self.albums.clear();
+        self.artists.clear();
+        self.podcasts.clear();
+        self.history.clear();
+        self.uploads.clear();
+        for tab in [
+            LibTab::Playlists,
+            LibTab::Songs,
+            LibTab::Albums,
+            LibTab::Artists,
+            LibTab::Podcasts,
+            LibTab::History,
+            LibTab::Uploads,
+        ] {
+            self.loading[tab.index()] = false;
+            self.loaded[tab.index()] = false;
+            self.error[tab.index()] = None;
+        }
+        self.songs_load = 0;
+        self.refresh_shown();
+    }
+
+    /// The four grid tabs answered. A list that failed keeps its (empty) result and says
+    /// so when it has nothing; one that succeeded clears the earlier failure.
+    pub fn on_library(&mut self, l: &Library) {
+        if !self.signed_in {
+            return;
+        }
+        for tab in [LibTab::Playlists, LibTab::Albums, LibTab::Artists, LibTab::Podcasts] {
+            self.loading[tab.index()] = false;
+            self.loaded[tab.index()] = true;
+        }
+        self.playlists = l.playlists.iter().map(card_view).collect();
+        self.albums = l.albums.iter().map(card_view).collect();
+        self.artists = l.artists.iter().map(card_view).collect();
+        self.podcasts = l.podcasts.iter().map(card_view).collect();
+        self.error[LibTab::Playlists.index()] =
+            (l.playlists_failed && self.playlists.is_empty()).then(|| crate::tr!("nav-playlists-failed").to_owned());
+        self.error[LibTab::Albums.index()] =
+            (l.albums_failed && self.albums.is_empty()).then(|| crate::tr!("nav-load-failed").to_owned());
+        self.error[LibTab::Artists.index()] =
+            (l.artists_failed && self.artists.is_empty()).then(|| crate::tr!("nav-load-failed").to_owned());
+        // Podcasts have no failure flag of their own: a refused call just lists none.
+        self.error[LibTab::Podcasts.index()] = None;
+        self.refresh_shown();
+    }
+
+    /// The library songs' first page. `load` and `c.id` drop an answer for a previous
+    /// request or another collection.
+    pub fn on_songs(&mut self, load: u64, c: &Collection) {
+        if !self.signed_in || load != self.songs_load || c.id != crate::ytm::LIBRARY_SONGS {
+            return;
+        }
+        self.songs = c.tracks.iter().map(row_view).collect();
+        self.loading[LibTab::Songs.index()] = false;
+        self.loaded[LibTab::Songs.index()] = true;
+        self.error[LibTab::Songs.index()] = None;
+        self.refresh_shown();
+    }
+
+    /// A following page of the streamed library songs: appended, then re-filtered and
+    /// re-sorted so the order stays the one on screen.
+    pub fn on_songs_more(&mut self, load: u64, id: &str, tracks: &[Track]) {
+        if !self.signed_in || load != self.songs_load || id != crate::ytm::LIBRARY_SONGS {
+            return;
+        }
+        self.songs.extend(tracks.iter().map(row_view));
+        self.refresh_shown();
+    }
+
+    pub fn on_history(&mut self, tracks: &[Track]) {
+        if !self.signed_in {
+            return;
+        }
+        self.history = tracks.iter().map(row_view).collect();
+        self.loading[LibTab::History.index()] = false;
+        self.loaded[LibTab::History.index()] = true;
+        self.error[LibTab::History.index()] = None;
+        self.refresh_shown();
+    }
+
+    pub fn on_uploads(&mut self, tracks: &[Track]) {
+        if !self.signed_in {
+            return;
+        }
+        self.uploads = tracks.iter().map(row_view).collect();
+        self.loading[LibTab::Uploads.index()] = false;
+        self.loaded[LibTab::Uploads.index()] = true;
+        self.error[LibTab::Uploads.index()] = None;
+        self.refresh_shown();
+    }
+
+    fn set_downloads(&mut self, tracks: &[Track]) {
+        self.downloads = tracks.iter().map(row_view).collect();
+        self.loading[LibTab::Downloads.index()] = false;
+        self.loaded[LibTab::Downloads.index()] = true;
+        self.error[LibTab::Downloads.index()] = None;
+        self.refresh_shown();
+    }
+
+    /// A request failed. `Resp::Error` carries no page key, so every tab with a request
+    /// out takes the message; one that already has items keeps them (a failed refresh is
+    /// not a wipe), and a tab with nothing shows the error and its retry.
+    pub fn on_error(&mut self, message: &str) {
+        let mut changed = false;
+        for tab in LibTab::ALL {
+            if !self.loading[tab.index()] {
+                continue;
+            }
+            self.loading[tab.index()] = false;
+            self.loaded[tab.index()] = true;
+            if self.raw_empty(tab) {
+                self.error[tab.index()] = Some(message.to_owned());
+            }
+            changed = true;
+        }
+        if changed {
+            self.refresh_shown();
+        }
+    }
+
+    fn raw_empty(&self, tab: LibTab) -> bool {
+        match tab {
+            LibTab::Playlists => self.playlists.is_empty(),
+            LibTab::Songs => self.songs.is_empty(),
+            LibTab::Albums => self.albums.is_empty(),
+            LibTab::Artists => self.artists.is_empty(),
+            LibTab::Podcasts => self.podcasts.is_empty(),
+            LibTab::History => self.history.is_empty(),
+            LibTab::Uploads => self.uploads.is_empty(),
+            LibTab::Downloads => self.downloads.is_empty(),
+        }
+    }
+
+    /// Applies the local filter and sort to the current tab. Called from every mutation,
+    /// never from `view()`: a keystroke recomputes once, not on each repaint.
+    fn refresh_shown(&mut self) {
+        let needle = fold(&self.filter);
+        if self.tab.is_grid() {
+            let raw: &[HomeCardView] = match self.tab {
+                LibTab::Playlists => &self.playlists,
+                LibTab::Albums => &self.albums,
+                LibTab::Artists => &self.artists,
+                LibTab::Podcasts => &self.podcasts,
+                _ => &[],
+            };
+            let mut cards: Vec<HomeCardView> = raw
+                .iter()
+                .filter(|card| needle.is_empty() || fold(&format!("{} {}", card.title, card.subtitle)).contains(&needle))
+                .cloned()
+                .collect();
+            match self.sort {
+                LibSort::Recent => {}
+                LibSort::Title => cards.sort_by_cached_key(|card| fold(&card.title)),
+                LibSort::TitleDesc => cards.sort_by_cached_key(|card| std::cmp::Reverse(fold(&card.title))),
+            }
+            self.shown_cards = cards;
+            self.shown_rows.clear();
+        } else {
+            let raw: &[HomeRowView] = match self.tab {
+                LibTab::Songs => &self.songs,
+                LibTab::History => &self.history,
+                LibTab::Uploads => &self.uploads,
+                LibTab::Downloads => &self.downloads,
+                _ => &[],
+            };
+            let mut rows: Vec<HomeRowView> = raw
+                .iter()
+                .filter(|row| needle.is_empty() || fold(&format!("{} {}", row.title, row.artist)).contains(&needle))
+                .cloned()
+                .collect();
+            match self.sort {
+                LibSort::Recent => {}
+                LibSort::Title => rows.sort_by_cached_key(|row| fold(&row.title)),
+                LibSort::TitleDesc => rows.sort_by_cached_key(|row| std::cmp::Reverse(fold(&row.title))),
+            }
+            self.shown_rows = rows;
+            self.shown_cards.clear();
+        }
+    }
+
+    /// The page's view: the current tab's state and its filtered, sorted items.
+    pub fn view(&self) -> LibraryView {
+        let tab = self.tab;
+        let i = tab.index();
+        let raw_empty = self.raw_empty(tab);
+        let signed_out = !self.signed_in && tab != LibTab::Downloads;
+        // A signed-in tab that was never asked for yet shows its skeleton rather than a
+        // blank page (a login can reset the account tabs while the page is open).
+        let loading = (self.loading[i] || (!self.loaded[i] && !signed_out)) && raw_empty;
+        let error = if signed_out { None } else { self.error[i].clone().filter(|_| raw_empty) };
+        let empty = !signed_out && self.loaded[i] && raw_empty && error.is_none() && !loading;
+        let shown = if tab.is_grid() { self.shown_cards.len() } else { self.shown_rows.len() };
+        let total = if tab.is_grid() {
+            match tab {
+                LibTab::Playlists => self.playlists.len(),
+                LibTab::Albums => self.albums.len(),
+                LibTab::Artists => self.artists.len(),
+                LibTab::Podcasts => self.podcasts.len(),
+                _ => 0,
+            }
+        } else {
+            match tab {
+                LibTab::Songs => self.songs.len(),
+                LibTab::History => self.history.len(),
+                LibTab::Uploads => self.uploads.len(),
+                LibTab::Downloads => self.downloads.len(),
+                _ => 0,
+            }
+        };
+        let no_matches = !signed_out
+            && !empty
+            && !loading
+            && error.is_none()
+            && total > 0
+            && shown == 0
+            && !self.filter.trim().is_empty();
+        LibraryView {
+            tab: tab.index() as i32,
+            loading,
+            error,
+            signed_out,
+            grid: tab.is_grid(),
+            filter: self.filter.clone(),
+            sort: self.sort.code(),
+            shown,
+            total,
+            empty,
+            no_matches,
+            empty_label: tab.empty_label().to_owned(),
+            cards: if tab.is_grid() { self.shown_cards.clone() } else { Vec::new() },
+            rows: if tab.is_grid() { Vec::new() } else { self.shown_rows.clone() },
+        }
+    }
+
+    /// The `(PageRef, title)` a card of the current (filtered) grid opens, or `None` for
+    /// a demo card, which opens nothing.
+    pub fn card_page(&self, item: usize) -> Option<(PageRef, String)> {
+        card_page(&self.shown_cards, item)
+    }
+
+    /// Debug builds only: fill every tab with local demo items, so the filter, the sort
+    /// and the states can be exercised on the phone before login (task 23) exists. It
+    /// stands in for a signed-in account, so the page draws content instead of the
+    /// sign-in note. Release never compiles it.
+    #[cfg(debug_assertions)]
+    pub fn seed_demo(&mut self) {
+        let card = |n: usize| HomeCardView {
+            title: crate::tr!("android-library-demo-title", n = n),
+            subtitle: crate::tr!("android-library-demo-artist", n = n),
+            thumb: None,
+            page: None,
+        };
+        let row = |n: usize| HomeRowView {
+            id: format!("demo-{n}"),
+            title: crate::tr!("android-library-demo-title", n = n),
+            artist: crate::tr!("android-library-demo-artist", n = n),
+            duration: "3:00".to_owned(),
+            thumb: None,
+        };
+        // Newest first, like the account's own lists, so the A–Z order is visibly different.
+        self.playlists = (1..=5).rev().map(card).collect();
+        self.albums = (1..=4).rev().map(card).collect();
+        self.artists = (1..=4).rev().map(card).collect();
+        self.podcasts = (1..=2).rev().map(card).collect();
+        self.songs = (1..=7).rev().map(row).collect();
+        self.history = (1..=5).rev().map(row).collect();
+        self.uploads = (1..=3).rev().map(row).collect();
+        self.downloads = (1..=2).rev().map(row).collect();
+        self.signed_in = true;
+        for tab in LibTab::ALL {
+            self.loading[tab.index()] = false;
+            self.loaded[tab.index()] = true;
+            self.error[tab.index()] = None;
+        }
+        self.refresh_shown();
+    }
+
+    /// Debug builds only: empty the current tab, so its empty state can be seen.
+    #[cfg(debug_assertions)]
+    pub fn demo_empty(&mut self) {
+        self.clear_tab(self.tab);
+    }
+
+    /// Debug builds only: put a load error on the current tab, so its error state and
+    /// retry can be seen.
+    #[cfg(debug_assertions)]
+    pub fn demo_error(&mut self) {
+        self.clear_tab(self.tab);
+        self.loaded[self.tab.index()] = true;
+        self.error[self.tab.index()] = Some(crate::tr!("nav-load-failed").to_owned());
+        self.refresh_shown();
+    }
+
+    #[cfg(debug_assertions)]
+    fn clear_tab(&mut self, tab: LibTab) {
+        match tab {
+            LibTab::Playlists => self.playlists.clear(),
+            LibTab::Songs => self.songs.clear(),
+            LibTab::Albums => self.albums.clear(),
+            LibTab::Artists => self.artists.clear(),
+            LibTab::Podcasts => self.podcasts.clear(),
+            LibTab::History => self.history.clear(),
+            LibTab::Uploads => self.uploads.clear(),
+            LibTab::Downloads => self.downloads.clear(),
+        }
+        self.loading[tab.index()] = false;
+        self.loaded[tab.index()] = true;
+        self.error[tab.index()] = None;
+        self.refresh_shown();
+    }
+}
+
+/// The case-insensitive needle and haystack the local filter compares. YouTube's and the
+/// account's own text are not folded beyond case: a diacritic is part of the title.
+fn fold(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+/// The Library's fixed strings, through `tr!` like every other label the app shows. The
+/// tab labels reuse the desktop's navigation ids; Downloads uses the settings one.
+pub struct LibraryLabels {
+    pub title: &'static str,
+    pub tabs: [&'static str; LIB_TAB_COUNT],
+    pub retry: &'static str,
+    pub sign_in: &'static str,
+    pub filter_hint: &'static str,
+    pub clear: &'static str,
+    pub no_matches: &'static str,
+    pub menu: &'static str,
+    pub debug_seed: &'static str,
+    pub debug_empty: &'static str,
+    pub debug_error: &'static str,
+}
+
+pub fn library_labels() -> LibraryLabels {
+    LibraryLabels {
+        title: crate::tr!("nav-library"),
+        tabs: LibTab::ALL.map(LibTab::label),
+        retry: crate::tr!("android-home-retry"),
+        sign_in: crate::tr!("nav-library-sign-in"),
+        filter_hint: crate::tr!("android-library-filter"),
+        clear: crate::tr!("android-library-clear"),
+        no_matches: crate::tr!("android-library-no-matches"),
+        menu: crate::tr!("android-home-menu"),
+        debug_seed: crate::tr!("android-library-debug-seed"),
+        debug_empty: crate::tr!("android-library-debug-empty"),
+        debug_error: crate::tr!("android-library-debug-error"),
+    }
+}
+
+/// The sort button's label: "Sort: Recent" and so on, assembled through Fluent so a
+/// translation can place the order where its language puts it.
+pub fn library_sort_label(sort: i32) -> String {
+    let order = match sort {
+        1 => LibSort::Title,
+        2 => LibSort::TitleDesc,
+        _ => LibSort::Recent,
+    };
+    crate::tr!("android-library-sort-current", order = order.label())
+}
+
+/// "3 of 12" while a filter is narrowing a tab.
+pub fn library_filter_count(shown: usize, total: usize) -> String {
+    crate::tr!("android-library-filter-count", shown = shown as i64, total = total as i64)
+}
+
 /// The `(PageRef, title)` a card of the shelf at `shelf`, item `item` opens, or `None`
 /// when the shelf is a song list or the item is out of range. Shared by Home, Explore, the
 /// mood pages and the artist's related shelves (task 15).
@@ -1459,6 +2122,8 @@ pub struct Controller {
     /// returning does not refetch and keeps the list position.
     collection: RefCell<CollectionState>,
     artist: RefCell<ArtistState>,
+    /// Task 16: the Library's eight tabs, their local filter and sort, and their states.
+    library: RefCell<LibraryState>,
     /// Whether an account is signed in: the collection's Save and the artist's Subscribe
     /// only exist then, as on the desktop. Fed by `Resp::LoggedIn`.
     logged_in: Cell<bool>,
@@ -1485,6 +2150,7 @@ impl Controller {
             search: RefCell::new(SearchState::new()),
             collection: RefCell::new(CollectionState::default()),
             artist: RefCell::new(ArtistState::default()),
+            library: RefCell::new(LibraryState::new()),
             logged_in: Cell::new(false),
             started: std::time::Instant::now(),
             changed: Cell::new(false),
@@ -1705,6 +2371,103 @@ impl Controller {
         self.artist.borrow_mut().set_scroll(y);
     }
 
+    // ------------------------------------------------------- task 16: the Library
+
+    /// The Library tab was shown. The tab it last had opens; a first visit asks for its
+    /// data (when signed in). Downloads are read from this phone, so they need no account
+    /// and no request.
+    pub fn ensure_library(&self) {
+        let tab = self.library.borrow().tab();
+        let downloads = if tab == LibTab::Downloads { crate::downloads::all() } else { Vec::new() };
+        let request = self.library.borrow_mut().open(tab, &downloads);
+        if let Some(request) = request {
+            self.send_library(request);
+        }
+        self.changed.set(true);
+    }
+
+    /// A Library tab chip was tapped: switch to it and ask for what it needs. Tapping the
+    /// tab already on screen refreshes it, as the desktop does.
+    pub fn select_library_tab(&self, index: usize) {
+        let Some(tab) = LibTab::ALL.get(index).copied() else { return };
+        let downloads = if tab == LibTab::Downloads { crate::downloads::all() } else { Vec::new() };
+        let request = self.library.borrow_mut().select(tab, &downloads);
+        if let Some(request) = request {
+            self.send_library(request);
+        }
+        self.changed.set(true);
+    }
+
+    /// The filter box changed: the local list is narrowed at once. No request leaves the
+    /// page, which is what makes it instant.
+    pub fn set_library_filter(&self, text: &str) {
+        self.library.borrow_mut().set_filter(text);
+        self.changed.set(true);
+    }
+
+    /// The sort button: Recent -> A–Z -> Z–A, re-ordering the current tab locally.
+    pub fn cycle_library_sort(&self) {
+        self.library.borrow_mut().cycle_sort();
+        self.changed.set(true);
+    }
+
+    /// The retry button of a failed Library tab.
+    pub fn retry_library(&self) {
+        let tab = self.library.borrow().tab();
+        let downloads = if tab == LibTab::Downloads { crate::downloads::all() } else { Vec::new() };
+        let request = self.library.borrow_mut().retry(&downloads);
+        if let Some(request) = request {
+            self.send_library(request);
+        }
+        self.changed.set(true);
+    }
+
+    /// The `(PageRef, title)` a card of the Library grid opens.
+    pub fn library_card_page(&self, item: usize) -> Option<(PageRef, String)> {
+        self.library.borrow().card_page(item)
+    }
+
+    pub fn library(&self) -> LibraryView {
+        self.library.borrow().view()
+    }
+
+    /// Maps a [`LibRequest`] to the backend's request. The pure state names what it wants,
+    /// never the backend type, so it stays host-testable (02 §12).
+    fn send_library(&self, request: LibRequest) {
+        match request {
+            LibRequest::Library => self.backend.request(Req::Library),
+            LibRequest::Songs(load) => self.backend.request(Req::Playlist {
+                id: crate::ytm::LIBRARY_SONGS.to_owned(),
+                load,
+                stream: true,
+            }),
+            LibRequest::History => self.backend.request(Req::History),
+            LibRequest::Uploads => self.backend.request(Req::Uploads),
+        }
+    }
+
+    /// Debug builds only: fill the Library with local demo items (filter/sort/state
+    /// probe before login, task 23).
+    #[cfg(debug_assertions)]
+    pub fn seed_library_demo(&self) {
+        self.library.borrow_mut().seed_demo();
+        self.changed.set(true);
+    }
+
+    /// Debug builds only: empty the current tab for its empty state.
+    #[cfg(debug_assertions)]
+    pub fn library_demo_empty(&self) {
+        self.library.borrow_mut().demo_empty();
+        self.changed.set(true);
+    }
+
+    /// Debug builds only: put a load error on the current tab.
+    #[cfg(debug_assertions)]
+    pub fn library_demo_error(&self) {
+        self.library.borrow_mut().demo_error();
+        self.changed.set(true);
+    }
+
     /// The `(PageRef, title)` a Home shelf card opens.
     pub fn home_card_page(&self, shelf: usize, item: usize) -> Option<(PageRef, String)> {
         shelf_card_page(&self.feed.borrow().view.shelves, shelf, item)
@@ -1892,19 +2655,36 @@ impl Controller {
                 Resp::LoggedIn(on) => {
                     self.logged_in.set(on);
                     self.search.borrow_mut().on_logged_in(on);
+                    self.library.borrow_mut().on_logged_in(on);
                     changed = true;
                 }
                 // Task 15: the album/playlist and artist pages.
                 Resp::Collection { load, c, more } => {
                     self.collection.borrow_mut().on_collection(load, &c, more);
+                    // Task 16: the same answer is the library songs when it is that list.
+                    self.library.borrow_mut().on_songs(load, &c);
                     changed = true;
                 }
                 Resp::CollectionMore { id, load, tracks, more, .. } => {
                     self.collection.borrow_mut().on_more(&id, load, &tracks, more);
+                    self.library.borrow_mut().on_songs_more(load, &id, &tracks);
                     changed = true;
                 }
                 Resp::Artist(page) => {
                     self.artist.borrow_mut().on_artist(&page);
+                    changed = true;
+                }
+                // Task 16: the Library's grid tabs and its two track lists.
+                Resp::Library(page) => {
+                    self.library.borrow_mut().on_library(&page);
+                    changed = true;
+                }
+                Resp::History(tracks) => {
+                    self.library.borrow_mut().on_history(&tracks);
+                    changed = true;
+                }
+                Resp::Uploads(tracks) => {
+                    self.library.borrow_mut().on_uploads(&tracks);
                     changed = true;
                 }
                 // The play request reached the backend. The resolver and the queue are
@@ -1941,6 +2721,7 @@ impl Controller {
                     self.search.borrow_mut().on_error(&message);
                     self.collection.borrow_mut().on_error(&message);
                     self.artist.borrow_mut().on_error(&message);
+                    self.library.borrow_mut().on_error(&message);
                     log::warn!("android controller: {message}");
                     changed = true;
                 }
@@ -2685,5 +3466,248 @@ mod tests {
         assert_eq!(nav.top_kind(), 5);
         assert!(nav.pop(), "Back pops the artist");
         assert_eq!(nav.top_kind(), 4, "the album is back on top");
+    }
+
+    // ------------------------------------------------------------- task 16: Library
+
+    fn library_card(id: &str, title: &str) -> Card {
+        Card {
+            title: title.into(),
+            subtitle: "Artist".into(),
+            thumbs: vec![thumb()],
+            target: crate::model::Target::Playlist(id.into()),
+            round: false,
+            links: vec![],
+        }
+    }
+
+    fn library_page(playlists: Vec<Card>, albums: Vec<Card>, artists: Vec<Card>, podcasts: Vec<Card>) -> Library {
+        Library { playlists, albums, artists, podcasts, playlists_failed: false, albums_failed: false, artists_failed: false }
+    }
+
+    fn library_collection(id: &str, tracks: Vec<Track>) -> Collection {
+        Collection {
+            id: id.into(),
+            is_album: false,
+            save_id: None,
+            title: String::new(),
+            subtitle: String::new(),
+            artists: Vec::new(),
+            description: None,
+            thumbs: Vec::new(),
+            tracks,
+            set_ids: Vec::new(),
+            count: None,
+            owned: false,
+            sorts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_library_has_the_eight_tabs_the_plan_names() {
+        let labels = library_labels();
+        assert_eq!(labels.tabs.len(), LIB_TAB_COUNT);
+        assert_eq!(labels.tabs[LibTab::Playlists.index()], crate::tr!("nav-playlists"));
+        assert_eq!(labels.tabs[LibTab::Songs.index()], crate::tr!("nav-songs"));
+        assert_eq!(labels.tabs[LibTab::Downloads.index()], crate::tr!("settings-downloads"));
+        assert!(LibTab::Playlists.is_grid() && LibTab::Podcasts.is_grid());
+        assert!(!LibTab::Songs.is_grid() && !LibTab::Downloads.is_grid());
+    }
+
+    #[test]
+    fn a_signed_out_library_asks_for_nothing_and_says_so() {
+        let mut lib = LibraryState::new();
+        assert_eq!(lib.open(LibTab::Playlists, &[]), None);
+        let view = lib.view();
+        assert!(view.signed_out, "the account tabs say to sign in");
+        assert!(!view.empty, "the sign-in note is not the empty state");
+        assert_eq!(view.total, 0);
+    }
+
+    #[test]
+    fn downloads_load_without_an_account_and_need_no_request() {
+        let mut lib = LibraryState::new();
+        assert_eq!(lib.open(LibTab::Downloads, &[track("d1", "Saved", Some(90))]), None);
+        let view = lib.view();
+        assert!(!view.signed_out, "downloads are local, not the account's");
+        assert_eq!(view.rows.len(), 1);
+        assert_eq!(view.rows[0].title, "Saved");
+        assert!(!view.empty);
+    }
+
+    #[test]
+    fn the_grid_tabs_load_together_and_filter_instantly() {
+        let mut lib = LibraryState::new();
+        lib.on_logged_in(true);
+        assert_eq!(lib.open(LibTab::Playlists, &[]), Some(LibRequest::Library));
+        assert!(lib.view().loading, "the first visit shows the skeleton");
+        lib.on_library(&library_page(
+            vec![library_card("p1", "Zeta"), library_card("p2", "Alpha")],
+            vec![library_card("a1", "Moon")],
+            vec![],
+            vec![],
+        ));
+        let view = lib.view();
+        assert_eq!(view.cards.len(), 2, "playlists are the grid on screen");
+        assert_eq!(view.total, 2);
+
+        // The filter is local: one call narrows the list, and no request is involved.
+        lib.set_filter("ALP");
+        let view = lib.view();
+        assert_eq!(view.shown, 1);
+        assert_eq!(view.cards[0].title, "Alpha");
+        assert!(!view.no_matches);
+        lib.set_filter("nothing matches");
+        assert!(lib.view().no_matches, "a filter that matches nothing is its own state");
+        lib.set_filter("");
+        assert_eq!(lib.view().shown, 2);
+
+        // Every grid tab got the same answer.
+        lib.select(LibTab::Albums, &[]);
+        assert_eq!(lib.view().cards[0].title, "Moon");
+        lib.select(LibTab::Artists, &[]);
+        assert!(lib.view().empty, "an empty grid says so");
+    }
+
+    #[test]
+    fn the_sort_cycles_and_reorders_the_grid_locally() {
+        let mut lib = LibraryState::new();
+        lib.on_logged_in(true);
+        lib.open(LibTab::Playlists, &[]);
+        lib.on_library(&library_page(
+            vec![library_card("p1", "Moon"), library_card("p2", "Zeta"), library_card("p3", "Alpha")],
+            vec![],
+            vec![],
+            vec![],
+        ));
+        assert_eq!(lib.view().cards[0].title, "Moon", "Recent keeps the order YouTube sent");
+        lib.cycle_sort();
+        assert_eq!(lib.view().sort, 1);
+        assert_eq!(lib.view().cards[0].title, "Alpha", "A–Z");
+        lib.cycle_sort();
+        assert_eq!(lib.view().cards[0].title, "Zeta", "Z–A");
+        lib.cycle_sort();
+        assert_eq!(lib.view().sort, 0);
+        assert_eq!(lib.view().cards[0].title, "Moon", "Recent again");
+    }
+
+    #[test]
+    fn the_library_songs_stream_matches_its_load_and_appends() {
+        let mut lib = LibraryState::new();
+        lib.on_logged_in(true);
+        let Some(LibRequest::Songs(load)) = lib.open(LibTab::Songs, &[]) else { panic!("the songs request") };
+        assert!(lib.view().loading);
+        lib.on_songs(load, &library_collection(crate::ytm::LIBRARY_SONGS, vec![track("a", "One", Some(60))]));
+        assert_eq!(lib.view().rows.len(), 1);
+
+        lib.on_songs_more(load, crate::ytm::LIBRARY_SONGS, &[track("b", "Two", Some(61))]);
+        assert_eq!(lib.view().rows.len(), 2, "the next streamed page is appended");
+
+        // Tapping the tab refreshes it; the old load's answer must not replace the list.
+        let Some(LibRequest::Songs(next)) = lib.select(LibTab::Songs, &[]) else { panic!("the refresh") };
+        assert_ne!(next, load);
+        lib.on_songs(load, &library_collection(crate::ytm::LIBRARY_SONGS, vec![track("x", "Stale", None)]));
+        assert_eq!(lib.view().rows.len(), 2, "a stale collection answer is dropped");
+        let other = library_collection("PLother", vec![track("y", "Other", None)]);
+        lib.on_songs(next, &other);
+        assert_eq!(lib.view().rows.len(), 2, "another collection is not the library songs");
+        lib.on_songs(next, &library_collection(crate::ytm::LIBRARY_SONGS, vec![track("c", "Three", Some(62))]));
+        assert_eq!(lib.view().rows.len(), 1, "the current refresh replaces the list");
+    }
+
+    #[test]
+    fn every_library_tab_can_show_its_empty_and_error_states() {
+        for tab in LibTab::ALL {
+            let mut lib = LibraryState::new();
+            lib.on_logged_in(true);
+            let request = lib.open(tab, &[]);
+            match tab {
+                LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts => {
+                    assert_eq!(request, Some(LibRequest::Library));
+                    lib.on_library(&library_page(vec![], vec![], vec![], vec![]));
+                }
+                LibTab::Songs => {
+                    let Some(LibRequest::Songs(load)) = request else { panic!("{tab:?}") };
+                    lib.on_songs(load, &library_collection(crate::ytm::LIBRARY_SONGS, vec![]));
+                }
+                LibTab::History => {
+                    assert_eq!(request, Some(LibRequest::History));
+                    lib.on_history(&[]);
+                }
+                LibTab::Uploads => {
+                    assert_eq!(request, Some(LibRequest::Uploads));
+                    lib.on_uploads(&[]);
+                }
+                LibTab::Downloads => assert_eq!(request, None),
+            }
+            let view = lib.view();
+            assert!(view.empty, "{tab:?} has an empty state");
+            assert!(view.error.is_none(), "{tab:?} is not an error");
+            assert!(!view.loading, "{tab:?} finished loading");
+
+            lib.demo_error();
+            let view = lib.view();
+            assert!(view.error.is_some(), "{tab:?} has an error state");
+            assert!(!view.empty && !view.no_matches, "{tab:?} shows the error, not another state");
+        }
+    }
+
+    #[test]
+    fn a_failed_grid_list_names_its_own_error() {
+        let mut lib = LibraryState::new();
+        lib.on_logged_in(true);
+        lib.open(LibTab::Playlists, &[]);
+        lib.on_library(&Library {
+            playlists: vec![],
+            albums: vec![library_card("a1", "Moon")],
+            artists: vec![],
+            podcasts: vec![],
+            playlists_failed: true,
+            albums_failed: false,
+            artists_failed: false,
+        });
+        let view = lib.view();
+        assert_eq!(view.error.as_deref(), Some(crate::tr!("nav-playlists-failed")));
+        lib.select(LibTab::Albums, &[]);
+        assert!(lib.view().error.is_none());
+        assert_eq!(lib.view().cards.len(), 1);
+    }
+
+    #[test]
+    fn signing_out_drops_the_account_and_keeps_downloads() {
+        let mut lib = LibraryState::new();
+        lib.on_logged_in(true);
+        lib.open(LibTab::Songs, &[]);
+        let Some(LibRequest::Songs(load)) = lib.select(LibTab::Songs, &[]) else { panic!("songs") };
+        lib.on_songs(load, &library_collection(crate::ytm::LIBRARY_SONGS, vec![track("a", "One", None)]));
+        lib.open(LibTab::Downloads, &[track("d", "Saved", None)]);
+        assert_eq!(lib.view().rows.len(), 1);
+
+        lib.on_logged_in(false);
+        let view = lib.view();
+        assert!(!view.signed_out, "Downloads still shows its own list");
+        assert_eq!(view.rows.len(), 1, "the local file list survives a sign-out");
+        lib.select(LibTab::Playlists, &[]);
+        assert!(lib.view().signed_out);
+        assert!(lib.view().cards.is_empty(), "the account's lists went with the account");
+    }
+
+    #[test]
+    fn the_filter_and_sort_apply_to_the_streamed_song_list_too() {
+        let mut lib = LibraryState::new();
+        lib.on_logged_in(true);
+        let Some(LibRequest::Songs(load)) = lib.open(LibTab::Songs, &[]) else { panic!("songs") };
+        lib.on_songs(
+            load,
+            &library_collection(
+                crate::ytm::LIBRARY_SONGS,
+                vec![track("a", "Zeta", None), track("b", "Alpha", None), track("c", "Moon", None)],
+            ),
+        );
+        lib.cycle_sort();
+        assert_eq!(lib.view().rows[0].title, "Alpha");
+        lib.set_filter("moon");
+        assert_eq!(lib.view().shown, 1);
+        assert_eq!(lib.view().rows[0].title, "Moon");
     }
 }
