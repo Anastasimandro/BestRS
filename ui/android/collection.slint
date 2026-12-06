@@ -113,13 +113,14 @@ export component CollectionPage inherits Rectangle {
     }
 
     // Restores the stored offset once, after the first layout pass has given the list its
-    // real content height (a 0 ms timer would run before it).
+    // real content height (a 0 ms timer would run before it). `content-y` is the scroll
+    // position; negative for scrolled-down content.
     restore-timer := Timer {
         interval: 16ms;
         running: root.restoring && !Collection.loading;
         triggered => {
             if (Collection.scroll-y > 0px) {
-                list.scroll-to({ x: 0px, y: Collection.scroll-y }, ScrollBehavior.instant);
+                list.content-y = 0px - Collection.scroll-y;
             }
             root.restoring = false;
         }
@@ -245,7 +246,7 @@ export component ArtistPage inherits Rectangle {
         running: root.restoring && !Artist.loading;
         triggered => {
             if (Artist.scroll-y > 0px) {
-                scroll.scroll-to({ x: 0px, y: Artist.scroll-y }, ScrollBehavior.instant);
+                scroll.content-y = 0px - Artist.scroll-y;
             }
             root.restoring = false;
         }

@@ -2587,7 +2587,8 @@ mod tests {
         assert_eq!(album.title, "An album");
         assert_eq!(album.rows.len(), 1);
         assert_eq!(album.save_id.as_deref(), Some("save-MPREb_1"), "an album saves under its playlist id");
-        assert!(album.subtitle.contains(crate::tr!("status-songs", count = 1)), "the byline counts the songs: {}", album.subtitle);
+        let song_count = crate::tr!("status-songs", count = 1);
+        assert!(album.subtitle.contains(song_count.as_str()), "the byline counts the songs: {}", album.subtitle);
 
         let list = collection_view(&collection("VL1", false, "A playlist"));
         assert_eq!(list.kind, 1);
