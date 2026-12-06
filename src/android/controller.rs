@@ -12,8 +12,8 @@ use std::cell::{Cell, RefCell};
 
 use crossbeam_channel::Receiver;
 
-use crate::backend::{Backend, Req, Resp, SearchResults};
-use crate::model::{Card, Shelf, ShelfKind, Thumb, Track};
+use crate::backend::{ArtistPage, Backend, Collection, Req, Resp, SearchResults};
+use crate::model::{Card, Shelf, ShelfKind, Target, Thumb, Track};
 
 /// The four tabs of the shell, in tab-bar order (R5: Home, Explore/Moods, Search,
 /// Library). Settings joins as a page, not a tab (17).
@@ -35,6 +35,12 @@ pub enum Page {
     /// Task 13's Moods & genres category, opened from Explore. It carries the category's
     /// browse params, which is also the key its `Resp::Mood` is matched by.
     Mood(String),
+    /// Task 15's album or playlist page, opened from a card, a search result or the
+    /// artist page. It carries what it opens, which is also its key.
+    Collection(PageRef),
+    /// Task 15's artist page. Like the collection, it draws its own header, so the shell
+    /// shows the artist body for this kind.
+    Artist(String),
 }
 
 /// The tabs and their stacks. Kept alive for the window's lifetime by the callbacks that
@@ -74,18 +80,22 @@ impl Navigator {
             // The mood page draws its own title from the loaded category (Explore.mood-title),
             // so there is nothing for the shell's top-title line to add.
             Page::Mood(_) => None,
+            // The album, playlist and artist pages draw their own headers (task 15).
+            Page::Collection(_) | Page::Artist(_) => None,
         })
     }
 
     /// Which kind of page is on top (0 the detail placeholder, 1 the gallery, 2 the
-    /// track list, 3 the mood page). The shell picks its page body from this; an empty
-    /// stack is 0 and is not drawn.
+    /// track list, 3 the mood page, 4 an album/playlist, 5 an artist). The shell picks
+    /// its page body from this; an empty stack is 0 and is not drawn.
     pub fn top_kind(&self) -> i32 {
         match self.stacks.borrow()[self.tab.get()].last() {
             None | Some(Page::Detail) => 0,
             Some(Page::Gallery) => 1,
             Some(Page::TrackList) => 2,
             Some(Page::Mood(_)) => 3,
+            Some(Page::Collection(_)) => 4,
+            Some(Page::Artist(_)) => 5,
         }
     }
 
@@ -118,6 +128,16 @@ impl Navigator {
     /// Back pops it through the same path as any other page.
     pub fn push_mood(&self, params: String) {
         self.stacks.borrow_mut()[self.tab.get()].push(Page::Mood(params));
+    }
+
+    /// Puts an album or playlist page (task 15) on top of the current tab's stack.
+    pub fn push_collection(&self, page: PageRef) {
+        self.stacks.borrow_mut()[self.tab.get()].push(Page::Collection(page));
+    }
+
+    /// Puts an artist page (task 15) on top of the current tab's stack.
+    pub fn push_artist(&self, id: String) {
+        self.stacks.borrow_mut()[self.tab.get()].push(Page::Artist(id));
     }
 
     /// Pops the current tab's top page. False when that stack is already at its root,
@@ -169,6 +189,9 @@ pub struct HomeCardView {
     pub subtitle: String,
     /// The CDN URL to ask the image pipeline for, already sized for the card.
     pub thumb: Option<String>,
+    /// The page this card opens (an album, playlist or artist), or `None` when it is a
+    /// song (playback, tasks 18-22) or opens nothing. Task 15 uses it to route a tap.
+    pub page: Option<PageRef>,
 }
 
 /// One song row. `duration` is already formatted for the row's right edge.
@@ -267,6 +290,7 @@ fn card_view(card: &Card) -> HomeCardView {
         title: card.title.clone(),
         subtitle: card.subtitle.clone(),
         thumb: artwork_url(&card.thumbs, 240),
+        page: page_ref(&card.target),
     }
 }
 
@@ -605,8 +629,19 @@ impl MoodState {
 
 // --------------------------------------------------------------- Search (task 14)
 
-/// The account scopes over a search, as music.youtube.com's result tabs: all of YouTube
-/// Music, or only the signed-in account's library or uploads. The numbers match the
+/// The search-result sections that open a page (task 15). Songs, videos and episodes are
+/// playback (tasks 18-22), so they have no page and are not here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchCard {
+    Hits,
+    Top,
+    Albums,
+    Artists,
+    Playlists,
+    Podcasts,
+}
+
+/// The account scopes over a search, as music.youtube.com's result tabs: all of YouTube/// Music, or only the signed-in account's library or uploads. The numbers match the
 /// `Search` global's `scope` property (0/1/2), so the page can bind without a look-up.
 pub const SCOPE_EVERYWHERE: i32 = 0;
 pub const SCOPE_LIBRARY: i32 = 1;
@@ -1044,6 +1079,8 @@ pub(crate) fn search_results_view(page: &SearchResults) -> SearchResultsView {
             title: track.title.clone(),
             subtitle: format!("{} • {}", crate::tr!("ui-song"), track.artist_line()),
             thumb: artwork_url(&track.thumbs, 240),
+            // A song result plays (tasks 18-22), it does not open a page.
+            page: None,
         }),
     };
     SearchResultsView {
@@ -1058,6 +1095,344 @@ pub(crate) fn search_results_view(page: &SearchResults) -> SearchResultsView {
         podcasts: page.podcasts.iter().map(card_view).collect(),
         videos: page.videos.iter().map(row_view).collect(),
         episodes: page.episodes.iter().map(row_view).collect(),
+    }
+}
+
+// --------------------------------------------------- Albums, playlists, artists (task 15)
+
+/// What a card or a header link opens (task 15): an album, a playlist or an artist page.
+/// A song is playback (tasks 18-22), not a page, so a song target maps to `None`. Public
+/// so the cdylib can carry what [`card_page`] hands it — `crate::model::Target` lives in a
+/// private module, so it cannot name that.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageRef {
+    Album(String),
+    Playlist(String),
+    Artist(String),
+}
+
+impl PageRef {
+    /// The browse id this opens.
+    pub fn id(&self) -> &str {
+        match self {
+            PageRef::Album(id) | PageRef::Playlist(id) | PageRef::Artist(id) => id,
+        }
+    }
+
+    /// Whether this is the artist page (the shell shows a different body for each kind).
+    pub fn is_artist(&self) -> bool {
+        matches!(self, PageRef::Artist(_))
+    }
+}
+
+/// A card's or a target's [`PageRef`], when it is a page rather than a song.
+fn page_ref(target: &Target) -> Option<PageRef> {
+    match target {
+        Target::Album(id) => Some(PageRef::Album(id.clone())),
+        Target::Playlist(id) => Some(PageRef::Playlist(id.clone())),
+        Target::Artist(id) => Some(PageRef::Artist(id.clone())),
+        Target::Song(_) => None,
+    }
+}
+
+/// One album or playlist page (task 15), in the shape the `Collection` global binds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CollectionPageView {
+    /// 0 an album, 1 a playlist (or podcast show). The page shows a different body for each.
+    pub kind: i32,
+    /// "Album", "Playlist" or "Podcast", translated.
+    pub kind_label: String,
+    pub title: String,
+    /// The byline: the artist/owner, with the song count for a playlist.
+    pub subtitle: String,
+    pub artwork: Option<String>,
+    pub description: Option<String>,
+    /// The id to save/remove this from the account library; `None` when it cannot be saved
+    /// (an owned playlist, an album with no save id, a podcast show).
+    pub save_id: Option<String>,
+    pub saved: bool,
+    pub can_save: bool,
+    pub rows: Vec<HomeRowView>,
+    pub loading: bool,
+    /// A streamed playlist still has pages on the way.
+    pub more: bool,
+    pub error: Option<String>,
+    /// The list's scroll offset, kept across a page pop so returning keeps the position.
+    pub scroll_y: f64,
+}
+
+/// Maps one loaded `Collection` to the page model. Pure Rust, so the host tests drive it.
+pub(crate) fn collection_view(c: &Collection) -> CollectionPageView {
+    let kind_label = if c.is_album {
+        crate::tr!("ui-album")
+    } else if c.is_show() {
+        crate::tr!("ui-podcast")
+    } else {
+        crate::tr!("transfer-playlist")
+    };
+    // Saving only applies to someone else's playlist or an album, as on the desktop.
+    let save_id = if c.is_album { c.save_id.clone() } else { (!c.owned).then(|| c.id.clone()) };
+    CollectionPageView {
+        kind: i32::from(!c.is_album),
+        kind_label: kind_label.to_owned(),
+        title: c.title.clone(),
+        subtitle: c.byline(),
+        artwork: artwork_url(&c.thumbs, 320),
+        description: c.description.clone().filter(|d| !d.trim().is_empty()),
+        save_id,
+        saved: false,
+        can_save: false,
+        rows: c.tracks.iter().map(row_view).collect(),
+        loading: false,
+        more: false,
+        error: None,
+        scroll_y: 0.0,
+    }
+}
+
+/// A collection page's loaded-or-loading state (task 15). Pure Rust, so the host tests
+/// drive the load epochs and the stale-answer guards (02 §12).
+#[derive(Default)]
+pub struct CollectionState {
+    view: CollectionPageView,
+    key: Option<PageRef>,
+    /// The load epoch of the newest request issued; an answer for another is stale.
+    issued_load: u64,
+    /// The load whose first page is on screen (`CollectionMore` must match it).
+    shown_load: u64,
+    /// The key a request is still waiting for.
+    pending: Option<PageRef>,
+}
+
+impl CollectionState {
+    /// Opens `target`: a new collection starts loading, one already here is kept (its list
+    /// position with it, so returning does not refetch or jump to the top). Returns whether
+    /// a request must be sent.
+    pub fn begin(&mut self, target: &PageRef) -> bool {
+        if self.key.as_ref() == Some(target) && !self.view.loading && self.view.error.is_none() {
+            return false;
+        }
+        self.issued_load += 1;
+        self.pending = Some(target.clone());
+        if self.key.as_ref() != Some(target) {
+            self.view = CollectionPageView { loading: true, ..CollectionPageView::default() };
+            self.key = Some(target.clone());
+        } else {
+            self.view.loading = true;
+            self.view.error = None;
+        }
+        true
+    }
+
+    pub fn load(&self) -> u64 {
+        self.issued_load
+    }
+
+    /// The first page (or the whole collection) answered.
+    pub fn on_collection(&mut self, load: u64, c: &Collection, more: bool) {
+        if self.pending.is_none() || load != self.issued_load {
+            return;
+        }
+        self.pending = None;
+        self.shown_load = load;
+        let scroll = self.view.scroll_y;
+        let mut view = collection_view(c);
+        view.more = more;
+        view.scroll_y = scroll;
+        self.view = view;
+    }
+
+    /// A streamed playlist's next page: appended, never replacing the page above it.
+    pub fn on_more(&mut self, id: &str, load: u64, tracks: &[Track], more: bool) {
+        if load != self.shown_load || self.key.as_ref().map(PageRef::id) != Some(id) {
+            return;
+        }
+        self.view.rows.extend(tracks.iter().map(row_view));
+        self.view.more = more;
+    }
+
+    /// A load failed before anything came: the page names the reason for its retry.
+    pub fn on_error(&mut self, message: &str) {
+        if self.pending.is_none() {
+            return;
+        }
+        self.pending = None;
+        self.view.loading = false;
+        if self.view.rows.is_empty() {
+            self.view.error = Some(message.to_owned());
+        }
+    }
+
+    /// The list's scroll offset, stored so a pop/return keeps the position.
+    pub fn set_scroll(&mut self, y: f64) {
+        self.view.scroll_y = y;
+    }
+}
+
+/// One artist page (task 15), in the shape the `Artist` global binds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArtistPageView {
+    pub name: String,
+    pub banner: Option<String>,
+    /// "12.3M subscribers", already formatted; empty when YouTube did not say.
+    pub subscribers: String,
+    pub description: Option<String>,
+    pub channel_id: Option<String>,
+    pub subscribed: bool,
+    pub can_subscribe: bool,
+    pub rows: Vec<HomeRowView>,
+    pub albums: Vec<HomeCardView>,
+    pub library: Vec<HomeCardView>,
+    pub playlists: Vec<HomeCardView>,
+    pub similar: Vec<HomeCardView>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub scroll_y: f64,
+}
+
+/// Maps one loaded `ArtistPage` to the page model.
+pub(crate) fn artist_view(a: &ArtistPage) -> ArtistPageView {
+    ArtistPageView {
+        name: a.name.clone(),
+        banner: artwork_url(&a.banner, 720),
+        subscribers: a.subscribers.map(|n| crate::tr!("android-artist-subscribers", count = compact_count(n))).unwrap_or_default(),
+        description: a.description.clone().filter(|d| !d.trim().is_empty()),
+        channel_id: a.channel_id.clone(),
+        subscribed: a.subscribed,
+        can_subscribe: false,
+        rows: a.top.iter().take(5).map(row_view).collect(),
+        albums: a.albums.iter().map(card_view).collect(),
+        library: a.library.iter().map(card_view).collect(),
+        playlists: a.playlists.iter().map(card_view).collect(),
+        similar: a.similar.iter().map(card_view).collect(),
+        loading: false,
+        error: None,
+        scroll_y: 0.0,
+    }
+}
+
+/// `1.2M`, `345K`, `812` — the artist subscriber count as YouTube Music writes it.
+fn compact_count(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}K", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// An artist page's loaded-or-loading state (task 15).
+#[derive(Default)]
+pub struct ArtistState {
+    view: ArtistPageView,
+    key: Option<String>,
+    pending: Option<String>,
+}
+
+impl ArtistState {
+    /// Opens the artist `id`: a new one starts loading, one already here is kept (so
+    /// returning keeps its list position). Returns whether a request must be sent.
+    pub fn begin(&mut self, id: &str, name: &str) -> bool {
+        if self.key.as_deref() == Some(id) && !self.view.loading && self.view.error.is_none() {
+            return false;
+        }
+        self.pending = Some(id.to_owned());
+        if self.key.as_deref() != Some(id) {
+            self.view = ArtistPageView { name: name.to_owned(), loading: true, ..ArtistPageView::default() };
+            self.key = Some(id.to_owned());
+        } else {
+            self.view.loading = true;
+            self.view.error = None;
+        }
+        true
+    }
+
+    pub fn on_artist(&mut self, a: &ArtistPage) {
+        if self.pending.as_deref() != Some(a.id.as_str()) {
+            return;
+        }
+        self.pending = None;
+        let scroll = self.view.scroll_y;
+        let mut view = artist_view(a);
+        view.scroll_y = scroll;
+        self.view = view;
+    }
+
+    pub fn on_error(&mut self, message: &str) {
+        if self.pending.is_none() {
+            return;
+        }
+        self.pending = None;
+        self.view.loading = false;
+        if self.view.rows.is_empty() && self.view.albums.is_empty() && self.view.playlists.is_empty() && self.view.similar.is_empty() {
+            self.view.error = Some(message.to_owned());
+        }
+    }
+
+    pub fn set_scroll(&mut self, y: f64) {
+        self.view.scroll_y = y;
+    }
+}
+
+/// The `(PageRef, title)` a card of the shelf at `shelf`, item `item` opens, or `None`
+/// when the shelf is a song list or the item is out of range. Shared by Home, Explore, the
+/// mood pages and the artist's related shelves (task 15).
+pub(crate) fn shelf_card_page(shelves: &[HomeShelfView], shelf: usize, item: usize) -> Option<(PageRef, String)> {
+    let cards = match &shelves.get(shelf)?.section {
+        HomeSection::Cards(cards) => cards,
+        HomeSection::Songs(_) => return None,
+    };
+    let card = cards.get(item)?;
+    Some((card.page.clone()?, card.title.clone()))
+}
+
+/// The `(PageRef, title)` a card of a flat card list opens.
+pub(crate) fn card_page(cards: &[HomeCardView], item: usize) -> Option<(PageRef, String)> {
+    let card = cards.get(item)?;
+    Some((card.page.clone()?, card.title.clone()))
+}
+
+/// The album/playlist and artist pages' fixed strings, through `tr!` like every other
+/// label the app shows. The section titles reuse the desktop's navigation ids so both
+/// screens read the same; only the subscriber count is a new id.
+pub struct DetailLabels {
+    pub play: &'static str,
+    pub shuffle: &'static str,
+    pub save: &'static str,
+    pub unsave: &'static str,
+    pub subscribe: &'static str,
+    pub subscribed: &'static str,
+    pub retry: &'static str,
+    pub menu: &'static str,
+    pub empty: &'static str,
+    pub top_songs: &'static str,
+    pub albums: &'static str,
+    pub from_library: &'static str,
+    pub featured_on: &'static str,
+    pub similar: &'static str,
+    pub about: &'static str,
+    pub load_failed: &'static str,
+}
+
+pub fn detail_labels() -> DetailLabels {
+    DetailLabels {
+        play: crate::tr!("ui-play"),
+        shuffle: crate::tr!("ui-shuffle"),
+        save: crate::tr!("ui-save-library"),
+        unsave: crate::tr!("ui-remove-library"),
+        subscribe: crate::tr!("ui-subscribe"),
+        subscribed: crate::tr!("ui-subscribed"),
+        retry: crate::tr!("android-home-retry"),
+        menu: crate::tr!("android-home-menu"),
+        empty: crate::tr!("android-home-empty"),
+        top_songs: crate::tr!("nav-top-songs"),
+        albums: crate::tr!("nav-albums-singles"),
+        from_library: crate::tr!("nav-from-library"),
+        featured_on: crate::tr!("nav-featured-on"),
+        similar: crate::tr!("nav-similar-artists"),
+        about: crate::tr!("settings-about"),
+        load_failed: crate::tr!("nav-load-failed"),
     }
 }
 
@@ -1080,6 +1455,13 @@ pub struct Controller {
     mood: RefCell<MoodState>,
     /// Task 14: the Search tab and its debounced suggestions.
     search: RefCell<SearchState>,
+    /// Task 15: the album/playlist page and the artist page, each kept across a pop so
+    /// returning does not refetch and keeps the list position.
+    collection: RefCell<CollectionState>,
+    artist: RefCell<ArtistState>,
+    /// Whether an account is signed in: the collection's Save and the artist's Subscribe
+    /// only exist then, as on the desktop. Fed by `Resp::LoggedIn`.
+    logged_in: Cell<bool>,
     /// The clock the suggestion debounce counts on. A plain `Instant` at the boundary
     /// keeps the state itself testable with an explicit `now` (see [`SearchState`]).
     started: std::time::Instant,
@@ -1101,6 +1483,9 @@ impl Controller {
             explore: RefCell::new(ExploreState::default()),
             mood: RefCell::new(MoodState::default()),
             search: RefCell::new(SearchState::new()),
+            collection: RefCell::new(CollectionState::default()),
+            artist: RefCell::new(ArtistState::default()),
+            logged_in: Cell::new(false),
             started: std::time::Instant::now(),
             changed: Cell::new(false),
         };
@@ -1188,6 +1573,201 @@ impl Controller {
 
     pub fn mood(&self) -> MoodPageView {
         self.mood.borrow().view.clone()
+    }
+
+    // ------------------------------------------------------- task 15: pages
+
+    /// Opens an album or playlist page. The caller pushes the shell page; the request is
+    /// sent here unless the same collection is already loaded (then its list position is
+    /// kept). `Album` uses `Req::Album`; a playlist streams, so its first page shows at
+    /// once and the rest arrive as `CollectionMore`.
+    pub fn open_collection(&self, target: &PageRef) {
+        let send = self.collection.borrow_mut().begin(target);
+        if send {
+            let load = self.collection.borrow().load();
+            let req = match target {
+                PageRef::Album(id) => Req::Album { id: id.clone(), load },
+                PageRef::Playlist(id) => Req::Playlist { id: id.clone(), load, stream: true },
+                PageRef::Artist(_) => return,
+            };
+            self.backend.request(req);
+        }
+        self.changed.set(true);
+    }
+
+    /// The retry button on a failed album/playlist page: asks for it again.
+    pub fn retry_collection(&self) {
+        let target = self.collection.borrow().key.clone();
+        if let Some(target) = target {
+            self.open_collection(&target);
+        }
+    }
+
+    /// Opens an artist page. The caller pushes the shell page; the request is sent here
+    /// unless the same artist is already loaded.
+    pub fn open_artist(&self, id: &str, name: &str) {
+        if self.artist.borrow_mut().begin(id, name) {
+            self.backend.request(Req::Artist(id.to_owned()));
+        }
+        self.changed.set(true);
+    }
+
+    /// The retry button on a failed artist page.
+    pub fn retry_artist(&self) {
+        let key = self.artist.borrow().key.clone();
+        if let Some(id) = key {
+            let name = self.artist.borrow().view.name.clone();
+            self.open_artist(&id, &name);
+        }
+    }
+
+    /// The Play button of the album/playlist page on screen: asks the backend for the
+    /// collection's songs as a play queue. The resolver and the queue are tasks 18-19, so
+    /// this starts the request and logs the queue until they land.
+    pub fn play_open(&self) {
+        let target = self.collection.borrow().key.clone();
+        if let Some(target) = target {
+            self.request_play(&target);
+        }
+    }
+
+    /// The Shuffle button. There is no request-level shuffle; the order is the queue's
+    /// (task 19), so this starts the same play request and logs the intent.
+    pub fn shuffle_open(&self) {
+        let target = self.collection.borrow().key.clone();
+        if let Some(target) = target {
+            log::info!("android controller: shuffle asked for {}; the order lands with the queue (task 19)", target.id());
+            self.request_play(&target);
+        }
+    }
+
+    /// The Play button of the artist page on screen: their top songs as a play queue.
+    pub fn play_open_artist(&self) {
+        let id = self.artist.borrow().key.clone();
+        if let Some(id) = id {
+            self.request_play(&PageRef::Artist(id));
+        }
+    }
+
+    /// The artist page's Shuffle button (see [`Controller::shuffle_open`]).
+    pub fn shuffle_open_artist(&self) {
+        let id = self.artist.borrow().key.clone();
+        if let Some(id) = id {
+            log::info!("android controller: shuffle asked for artist {id}; the order lands with the queue (task 19)");
+            self.request_play(&PageRef::Artist(id));
+        }
+    }
+
+    /// Asks the backend for a collection's or artist's songs, to play them (tasks 18-19
+    /// consume `Resp::PlayQueue`; until then it is logged).
+    fn request_play(&self, target: &PageRef) {
+        let target = match target {
+            PageRef::Album(id) => Target::Album(id.clone()),
+            PageRef::Playlist(id) => Target::Playlist(id.clone()),
+            PageRef::Artist(id) => Target::Artist(id.clone()),
+        };
+        self.backend.request(Req::PlayCollection { target });
+        self.changed.set(true);
+    }
+
+    /// The Save/Remove button of the collection on screen: toggles it in the account
+    /// library, shown at once and confirmed when the backend answers.
+    pub fn toggle_save(&self) {
+        let (save_id, saved) = {
+            let view = self.collection.borrow();
+            (view.view.save_id.clone(), view.view.saved)
+        };
+        let Some(id) = save_id else { return };
+        self.collection.borrow_mut().view.saved = !saved;
+        self.backend.request(Req::SaveCollection { id, save: !saved });
+        self.changed.set(true);
+    }
+
+    /// The Subscribe/Unsubscribe button of the artist on screen.
+    pub fn toggle_subscribe(&self) {
+        let (channel_id, subscribed) = {
+            let view = self.artist.borrow();
+            (view.view.channel_id.clone(), view.view.subscribed)
+        };
+        let Some(channel_id) = channel_id else { return };
+        self.artist.borrow_mut().view.subscribed = !subscribed;
+        self.backend.request(Req::Subscribe { channel_id, on: !subscribed });
+        self.changed.set(true);
+    }
+
+    /// Stores the list's scroll offset so a pop and return keeps the position.
+    pub fn set_collection_scroll(&self, y: f64) {
+        self.collection.borrow_mut().set_scroll(y);
+    }
+
+    /// The artist page's scroll offset, the same way.
+    pub fn set_artist_scroll(&self, y: f64) {
+        self.artist.borrow_mut().set_scroll(y);
+    }
+
+    /// The `(PageRef, title)` a Home shelf card opens.
+    pub fn home_card_page(&self, shelf: usize, item: usize) -> Option<(PageRef, String)> {
+        shelf_card_page(&self.feed.borrow().view.shelves, shelf, item)
+    }
+
+    /// The `(PageRef, title)` a card of the mood page's shelf `shelf`, item `item` opens.
+    pub fn mood_card_page(&self, shelf: usize, item: usize) -> Option<(PageRef, String)> {
+        shelf_card_page(&self.mood.borrow().view.shelves, shelf, item)
+    }
+
+    /// The `(PageRef, title)` a card of Explore's `which` shelf opens (0 new releases,
+    /// 1 charts), or a top song's `None` (a song plays, it does not open a page).
+    pub fn explore_card_page(&self, which: usize, item: usize) -> Option<(PageRef, String)> {
+        let explore = self.explore.borrow();
+        let cards = if which == 0 { &explore.view.new_albums } else { &explore.view.charts };
+        card_page(cards, item)
+    }
+
+    /// The `(PageRef, title)` a card of the artist page's related shelf opens (0 albums,
+    /// 1 from your library, 2 featured on, 3 similar).
+    pub fn artist_card_page(&self, shelf: usize, item: usize) -> Option<(PageRef, String)> {
+        let artist = self.artist.borrow();
+        let cards = match shelf {
+            0 => &artist.view.albums,
+            1 => &artist.view.library,
+            2 => &artist.view.playlists,
+            3 => &artist.view.similar,
+            _ => return None,
+        };
+        card_page(cards, item)
+    }
+
+    /// The `(PageRef, title)` of a search result card in `section` (the hit row, the top
+    /// result, or an albums/artists/playlists/podcasts card).
+    pub fn search_card_page(&self, section: SearchCard, item: usize) -> Option<(PageRef, String)> {
+        let search = self.search.borrow();
+        if section == SearchCard::Top {
+            let top = search.results.top.as_ref()?;
+            return Some((top.page.clone()?, top.title.clone()));
+        }
+        let cards = match section {
+            SearchCard::Hits => &search.hits,
+            SearchCard::Albums => &search.results.albums,
+            SearchCard::Artists => &search.results.artists,
+            SearchCard::Playlists => &search.results.playlists,
+            SearchCard::Podcasts => &search.results.podcasts,
+            SearchCard::Top => unreachable!(),
+        };
+        card_page(cards, item)
+    }
+
+    /// The album/playlist page's view for the page on screen.
+    pub fn collection(&self) -> CollectionPageView {
+        let mut view = self.collection.borrow().view.clone();
+        view.can_save = self.logged_in.get() && view.save_id.is_some();
+        view
+    }
+
+    /// The artist page's view for the page on screen.
+    pub fn artist(&self) -> ArtistPageView {
+        let mut view = self.artist.borrow().view.clone();
+        view.can_subscribe = self.logged_in.get() && view.channel_id.is_some();
+        view
     }
 
     /// Task 14: the Search tab was shown. The first visit asks for the account's recent
@@ -1310,7 +1890,45 @@ impl Controller {
                     changed = true;
                 }
                 Resp::LoggedIn(on) => {
+                    self.logged_in.set(on);
                     self.search.borrow_mut().on_logged_in(on);
+                    changed = true;
+                }
+                // Task 15: the album/playlist and artist pages.
+                Resp::Collection { load, c, more } => {
+                    self.collection.borrow_mut().on_collection(load, &c, more);
+                    changed = true;
+                }
+                Resp::CollectionMore { id, load, tracks, more, .. } => {
+                    self.collection.borrow_mut().on_more(&id, load, &tracks, more);
+                    changed = true;
+                }
+                Resp::Artist(page) => {
+                    self.artist.borrow_mut().on_artist(&page);
+                    changed = true;
+                }
+                // The play request reached the backend. The resolver and the queue are
+                // tasks 18-19; until then the queue that comes back is logged.
+                Resp::PlayQueue { title, tracks, .. } => {
+                    log::info!("android controller: play queue ready for {title} ({} songs); playback is task 18", tracks.len());
+                    changed = true;
+                }
+                Resp::Subscribed { channel_id, on, ok } => {
+                    if ok {
+                        let mut artist = self.artist.borrow_mut();
+                        if artist.view.channel_id.as_deref() == Some(channel_id.as_str()) {
+                            artist.view.subscribed = on;
+                        }
+                    }
+                    changed = true;
+                }
+                Resp::PlaylistChanged { id, change } => {
+                    if let crate::backend::PlaylistChange::SavedToLibrary | crate::backend::PlaylistChange::RemovedFromLibrary = change {
+                        let mut collection = self.collection.borrow_mut();
+                        if collection.view.save_id.as_deref() == Some(id.as_str()) {
+                            collection.view.saved = matches!(change, crate::backend::PlaylistChange::SavedToLibrary);
+                        }
+                    }
                     changed = true;
                 }
                 Resp::Error(message) => {
@@ -1321,6 +1939,8 @@ impl Controller {
                     self.explore.borrow_mut().on_error(&message);
                     self.mood.borrow_mut().on_error(&message);
                     self.search.borrow_mut().on_error(&message);
+                    self.collection.borrow_mut().on_error(&message);
+                    self.artist.borrow_mut().on_error(&message);
                     log::warn!("android controller: {message}");
                     changed = true;
                 }
@@ -1918,5 +2538,148 @@ mod tests {
         assert!(search.ensure_loaded());
         assert!(!search.ensure_loaded(), "a second visit keeps the list it has");
         assert!(search.due_suggest(1.0).is_some(), "the first list is asked for at once");
+    }
+
+    // ------------------------------------------------- Album/playlist/artist (task 15)
+
+    fn collection(id: &str, is_album: bool, title: &str) -> Collection {
+        Collection {
+            id: id.into(),
+            is_album,
+            save_id: is_album.then(|| format!("save-{id}")),
+            title: title.into(),
+            subtitle: "An artist".into(),
+            artists: vec![],
+            description: None,
+            thumbs: vec![thumb()],
+            tracks: vec![track("t1", "One", Some(200))],
+            set_ids: vec![None],
+            count: Some(1),
+            owned: false,
+            sorts: vec![],
+        }
+    }
+
+    fn artist(id: &str, name: &str) -> crate::backend::ArtistPage {
+        crate::backend::ArtistPage {
+            id: id.into(),
+            name: name.into(),
+            banner: vec![],
+            subscribers: Some(1_200_000),
+            subscribed: false,
+            channel_id: Some("UC1".into()),
+            asked: std::time::Instant::now(),
+            description: None,
+            top: vec![track("a1", "Top", Some(180))],
+            top_playlist: None,
+            albums: vec![],
+            library: vec![],
+            playlists: vec![],
+            similar: vec![],
+        }
+    }
+
+    #[test]
+    fn the_collection_page_maps_an_album_and_a_playlist() {
+        let album = collection_view(&collection("MPREb_1", true, "An album"));
+        assert_eq!(album.kind, 0);
+        assert_eq!(album.kind_label, crate::tr!("ui-album"));
+        assert_eq!(album.title, "An album");
+        assert_eq!(album.rows.len(), 1);
+        assert_eq!(album.save_id.as_deref(), Some("save-MPREb_1"), "an album saves under its playlist id");
+        assert!(album.subtitle.contains(crate::tr!("status-songs", count = 1)), "the byline counts the songs: {}", album.subtitle);
+
+        let list = collection_view(&collection("VL1", false, "A playlist"));
+        assert_eq!(list.kind, 1);
+        assert_eq!(list.kind_label, crate::tr!("transfer-playlist"));
+        assert_eq!(list.save_id.as_deref(), Some("VL1"), "someone else's playlist can be saved");
+    }
+
+    #[test]
+    fn a_collection_is_loaded_once_and_returns_to_its_position() {
+        let mut state = CollectionState::default();
+        let key = PageRef::Playlist("VL1".into());
+        assert!(state.begin(&key), "first open asks for it");
+        state.on_collection(1, &collection("VL1", false, "A playlist"), true);
+        assert!(!state.view.loading);
+        state.set_scroll(320.0);
+        // Returning to the same collection: no refetch, and the position stays.
+        assert!(!state.begin(&key), "an already loaded collection is kept");
+        assert_eq!(state.view.scroll_y, 320.0);
+        assert!(!state.view.loading);
+    }
+
+    #[test]
+    fn a_streamed_page_is_appended_and_a_stale_load_is_dropped() {
+        let mut state = CollectionState::default();
+        let key = PageRef::Playlist("VL1".into());
+        assert!(state.begin(&key));
+        state.on_collection(1, &collection("VL1", false, "A playlist"), true);
+        assert_eq!(state.view.rows.len(), 1);
+        state.on_more("VL1", 1, &[track("t2", "Two", Some(201))], false);
+        assert_eq!(state.view.rows.len(), 2, "the next page is appended");
+        assert!(!state.view.more);
+
+        // A new collection is opened while the old one is still streaming.
+        let other = PageRef::Album("MPREb_2".into());
+        assert!(state.begin(&other));
+        state.on_more("VL1", 1, &[track("t3", "Stale", None)], false);
+        assert_eq!(state.view.rows.len(), 1, "a page of the collection the user left is dropped");
+    }
+
+    #[test]
+    fn a_failed_collection_names_the_reason_and_can_retry() {
+        let mut state = CollectionState::default();
+        let key = PageRef::Album("MPREb_1".into());
+        assert!(state.begin(&key));
+        state.on_error("no network");
+        assert!(state.view.error.is_some());
+        assert!(!state.view.loading);
+        assert!(state.begin(&key), "the retry asks again");
+    }
+
+    #[test]
+    fn the_artist_page_maps_and_keeps_its_position() {
+        let view = artist_view(&artist("UC1", "A band"));
+        assert_eq!(view.name, "A band");
+        assert_eq!(view.rows.len(), 1);
+        assert_eq!(view.subscribers, crate::tr!("android-artist-subscribers", count = "1.2M"));
+        assert!(view.channel_id.is_some());
+
+        let mut state = ArtistState::default();
+        assert!(state.begin("UC1", "A band"));
+        state.on_artist(&artist("UC1", "A band"));
+        state.set_scroll(88.0);
+        assert!(!state.begin("UC1", "A band"), "an already loaded artist is kept");
+        assert_eq!(state.view.scroll_y, 88.0);
+    }
+
+    #[test]
+    fn a_card_page_names_what_it_opens() {
+        let shelf = HomeShelfView {
+            title: "An album".into(),
+            section: HomeSection::Cards(vec![HomeCardView {
+                title: "The slow rush".into(),
+                subtitle: "Tame Impala".into(),
+                thumb: None,
+                page: Some(PageRef::Album("MPREb_1".into())),
+            }]),
+        };
+        let (page, title) = shelf_card_page(std::slice::from_ref(&shelf), 0, 0).expect("a card page");
+        assert_eq!(page, PageRef::Album("MPREb_1".into()));
+        assert_eq!(title, "The slow rush");
+        assert!(shelf_card_page(&[shelf], 0, 9).is_none(), "an index out of range opens nothing");
+    }
+
+    #[test]
+    fn the_collection_and_artist_are_their_own_page_kinds() {
+        let nav = Navigator::new();
+        nav.push_collection(PageRef::Album("MPREb_1".into()));
+        assert_eq!(nav.top_kind(), 4);
+        assert!(nav.top_title().is_none(), "the page draws its own header");
+        nav.push_artist("UC1".into());
+        assert_eq!(nav.top_kind(), 5);
+        assert!(nav.pop(), "Back pops the artist");
+        assert_eq!(nav.top_kind(), 4, "the album is back on top");
     }
 }

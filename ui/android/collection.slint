@@ -1,0 +1,430 @@
+// Album, playlist and artist pages (task 15). Rust owns the data (src/android/controller.rs,
+// `CollectionState`/`ArtistState`) and writes it into the `Collection` and `Artist` globals;
+// this file only lays it out and sends taps back as callbacks.
+//
+// Every visible string is an in-property filled through tr! by the cdylib, and every colour
+// is a Palette token (07 §7.4). The album/playlist header is the shared `CollapsingHeader`
+// component (task 10): its artwork and title shrink as the list scrolls, which is the
+// "header collapses" of the task. The track list is the virtualised `ListView`, the same
+// mechanism the 5,000-row probe and the Library page use. The list's offset is stored in
+// Rust as it scrolls and restored when the page is shown again, so returning keeps the
+// position.
+
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+import { ListView } from "std-widgets.slint";
+import { ShelfItem, RowItem, ComponentState } from "components/types.slint";
+import { Shelf } from "components/shelf.slint";
+import { TrackRow } from "components/track-row.slint";
+import { CollapsingHeader } from "components/collapsing-header.slint";
+import { TextButton } from "components/common.slint";
+
+// The album/playlist page on screen. `saved`/`can-save` are the Save button's state;
+// `rows` is the (virtualised) track list; `scroll-y` is the restored offset.
+export global Collection {
+    in property <bool> loading: false;
+    in property <string> error;
+    in property <string> kind-label;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> artwork;
+    in property <string> description;
+    in property <bool> more: false;
+    in property <bool> can-save: false;
+    in property <bool> saved: false;
+    in property <[RowItem]> rows;
+    in property <length> scroll-y: 0px;
+
+    in property <string> play-label;
+    in property <string> shuffle-label;
+    in property <string> save-label;
+    in property <string> unsave-label;
+    in property <string> retry-label;
+    in property <string> menu-label;
+    in property <string> empty-label;
+    in property <string> load-failed-label;
+
+    callback play();
+    callback shuffle();
+    callback save();
+    callback retry();
+    callback song-clicked(int);
+    callback scrolled(length);
+}
+
+// The artist page on screen. The related shelves are the "related" of the task.
+export global Artist {
+    in property <bool> loading: false;
+    in property <string> error;
+    in property <string> name;
+    in property <image> banner;
+    in property <string> subscribers;
+    in property <string> description;
+    in property <bool> can-subscribe: false;
+    in property <bool> subscribed: false;
+    in property <[RowItem]> rows;
+    in property <[ShelfItem]> albums;
+    in property <[ShelfItem]> library;
+    in property <[ShelfItem]> playlists;
+    in property <[ShelfItem]> similar;
+    in property <length> scroll-y: 0px;
+
+    in property <string> play-label;
+    in property <string> shuffle-label;
+    in property <string> subscribe-label;
+    in property <string> subscribed-label;
+    in property <string> retry-label;
+    in property <string> menu-label;
+    in property <string> empty-label;
+    in property <string> top-songs-label;
+    in property <string> albums-label;
+    in property <string> from-library-label;
+    in property <string> featured-label;
+    in property <string> similar-label;
+    in property <string> about-label;
+
+    callback play();
+    callback shuffle();
+    callback subscribe();
+    callback retry();
+    callback song-clicked(int);
+    callback album-clicked(int);
+    callback library-clicked(int);
+    callback playlist-clicked(int);
+    callback similar-clicked(int);
+    callback scrolled(length);
+}
+
+export component CollectionPage inherits Rectangle {
+    in property <length> safe-top: 0px;
+    background: Palette.background;
+    accessible-role: none;
+
+    property <bool> empty: Collection.rows.length == 0;
+    // How far the list has been pulled up, in plain units, for the header's collapse.
+    property <length> scroll-amount: max(0px, 0px - list.content-y);
+    property <bool> restoring: true;
+
+    changed scroll-amount => {
+        // Not while the stored offset is being restored: the initial 0 would overwrite it.
+        if (!root.restoring) {
+            Collection.scrolled(root.scroll-amount);
+        }
+    }
+
+    // Restores the stored offset once, after the first layout pass has given the list its
+    // real content height (a 0 ms timer would run before it).
+    restore-timer := Timer {
+        interval: 16ms;
+        running: root.restoring && !Collection.loading;
+        triggered => {
+            if (Collection.scroll-y > 0px) {
+                list.scroll-to({ x: 0px, y: Collection.scroll-y }, ScrollBehavior.instant);
+            }
+            root.restoring = false;
+        }
+    }
+
+    VerticalLayout {
+        padding-top: root.safe-top + Palette.spacing-unit * 2;
+        padding-left: Palette.spacing-unit * 4;
+        padding-right: Palette.spacing-unit * 4;
+        spacing: Palette.spacing-unit * 2;
+
+        CollapsingHeader {
+            collapse: min(1.0, root.scroll-amount / 120px);
+            state: Collection.loading && root.empty ? ComponentState.loading : ComponentState.normal;
+            artwork: Collection.artwork;
+            title: Collection.title;
+            subtitle: Collection.subtitle;
+            play-label: Collection.play-label;
+            shuffle-label: Collection.shuffle-label;
+            loading-label: Collection.load-failed-label;
+            play => {
+                Collection.play();
+            }
+            shuffle => {
+                Collection.shuffle();
+            }
+        }
+
+        // The kind ("Album", "Playlist") above the description, in the small caption role
+        // the desktop uses for it.
+        if Collection.kind-label != "": Text {
+            text: Collection.kind-label;
+            color: Palette.text-secondary;
+            font-size: Typography.caption;
+            font-weight: 600;
+        }
+
+        if Collection.description != "": Text {
+            text: Collection.description;
+            color: Palette.text-secondary;
+            font-size: Typography.footnote;
+            font-weight: Typography.footnote-weight;
+            wrap: word-wrap;
+        }
+
+        if Collection.can-save: TextButton {
+            label: Collection.saved ? Collection.unsave-label : Collection.save-label;
+            clicked => {
+                Collection.save();
+            }
+        }
+
+        if Collection.error != "" && root.empty: VerticalLayout {
+            spacing: Palette.spacing-unit * 3;
+            Text {
+                text: Collection.error;
+                color: Palette.text-secondary;
+                font-size: Typography.subhead;
+                font-weight: Typography.subhead-weight;
+                wrap: word-wrap;
+            }
+            TextButton {
+                label: Collection.retry-label;
+                accent: true;
+                clicked => {
+                    Collection.retry();
+                }
+            }
+        }
+
+        if !Collection.loading && Collection.error == "" && root.empty: Text {
+            text: Collection.empty-label;
+            color: Palette.text-secondary;
+            font-size: Typography.subhead;
+            font-weight: Typography.subhead-weight;
+            wrap: word-wrap;
+        }
+
+        // The songs. A ListView creates delegates only for the rows near the viewport, so
+        // a long playlist costs the memory of a screenful and scrolls at the panel rate.
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0;
+
+            list := ListView {
+                width: parent.width;
+                height: parent.height;
+                for row[i] in Collection.rows: TrackRow {
+                    width: parent.width;
+                    title: row.title;
+                    artist: row.artist;
+                    duration: row.duration;
+                    artwork: row.artwork;
+                    menu-label: Collection.menu-label;
+                    clicked => {
+                        Collection.song-clicked(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ArtistPage inherits Rectangle {
+    in property <length> safe-top: 0px;
+    background: Palette.background;
+    accessible-role: none;
+
+    property <bool> empty: Artist.rows.length == 0 && Artist.albums.length == 0
+        && Artist.library.length == 0 && Artist.playlists.length == 0 && Artist.similar.length == 0;
+    property <length> scroll-amount: max(0px, 0px - scroll.content-y);
+    property <bool> restoring: true;
+
+    changed scroll-amount => {
+        // Not while the stored offset is being restored: the initial 0 would overwrite it.
+        if (!root.restoring) {
+            Artist.scrolled(root.scroll-amount);
+        }
+    }
+
+    restore-timer := Timer {
+        interval: 16ms;
+        running: root.restoring && !Artist.loading;
+        triggered => {
+            if (Artist.scroll-y > 0px) {
+                scroll.scroll-to({ x: 0px, y: Artist.scroll-y }, ScrollBehavior.instant);
+            }
+            root.restoring = false;
+        }
+    }
+
+    scroll := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: body.preferred-height;
+
+        body := VerticalLayout {
+            padding-top: root.safe-top;
+            padding-left: Palette.spacing-unit * 4;
+            padding-right: Palette.spacing-unit * 4;
+            padding-bottom: Palette.spacing-unit * 10;
+            spacing: Palette.spacing-unit * 3;
+
+            // The hero banner; a plain token fill stands in when YouTube sends none.
+            Rectangle {
+                height: 170px;
+                border-radius: Palette.radius-l;
+                background: Palette.control-fill;
+                clip: true;
+
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: Artist.banner;
+                    image-fit: cover;
+                    accessible-role: none;
+                }
+            }
+
+            Text {
+                text: Artist.name;
+                color: Palette.text-primary;
+                font-size: Typography.large-title;
+                font-weight: Typography.large-title-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+
+            if Artist.subscribers != "": Text {
+                text: Artist.subscribers;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+            }
+
+            HorizontalLayout {
+                spacing: Palette.spacing-unit * 2;
+
+                TextButton {
+                    label: Artist.play-label;
+                    accent: true;
+                    clicked => {
+                        Artist.play();
+                    }
+                }
+
+                TextButton {
+                    label: Artist.shuffle-label;
+                    clicked => {
+                        Artist.shuffle();
+                    }
+                }
+
+                if Artist.can-subscribe: TextButton {
+                    label: Artist.subscribed ? Artist.subscribed-label : Artist.subscribe-label;
+                    clicked => {
+                        Artist.subscribe();
+                    }
+                }
+            }
+
+            if Artist.loading && root.empty: VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                for i in 4: Rectangle {
+                    height: Math.mod(i, 2) == 0 ? 28px : 140px;
+                    border-radius: Palette.radius-m;
+                    background: Palette.control-fill;
+                }
+            }
+
+            if Artist.error != "" && root.empty: VerticalLayout {
+                spacing: Palette.spacing-unit * 3;
+                Text {
+                    text: Artist.error;
+                    color: Palette.text-secondary;
+                    font-size: Typography.subhead;
+                    font-weight: Typography.subhead-weight;
+                    wrap: word-wrap;
+                }
+                TextButton {
+                    label: Artist.retry-label;
+                    accent: true;
+                    clicked => {
+                        Artist.retry();
+                    }
+                }
+            }
+
+            if Artist.rows.length > 0: VerticalLayout {
+                spacing: 0px;
+                Text {
+                    text: Artist.top-songs-label;
+                    color: Palette.text-primary;
+                    font-size: Typography.section-header;
+                    font-weight: Typography.section-header-weight;
+                }
+                for row[j] in Artist.rows: TrackRow {
+                    title: row.title;
+                    artist: row.artist;
+                    duration: row.duration;
+                    artwork: row.artwork;
+                    menu-label: Artist.menu-label;
+                    clicked => {
+                        Artist.song-clicked(j);
+                    }
+                }
+            }
+
+            if Artist.albums.length > 0: Shelf {
+                title: Artist.albums-label;
+                show-see-all: false;
+                error-label: Artist.empty-label;
+                items: Artist.albums;
+                item-clicked(idx) => {
+                    Artist.album-clicked(idx);
+                }
+            }
+
+            if Artist.library.length > 0: Shelf {
+                title: Artist.from-library-label;
+                show-see-all: false;
+                error-label: Artist.empty-label;
+                items: Artist.library;
+                item-clicked(idx) => {
+                    Artist.library-clicked(idx);
+                }
+            }
+
+            if Artist.playlists.length > 0: Shelf {
+                title: Artist.featured-label;
+                show-see-all: false;
+                error-label: Artist.empty-label;
+                items: Artist.playlists;
+                item-clicked(idx) => {
+                    Artist.playlist-clicked(idx);
+                }
+            }
+
+            if Artist.similar.length > 0: Shelf {
+                title: Artist.similar-label;
+                show-see-all: false;
+                error-label: Artist.empty-label;
+                items: Artist.similar;
+                item-clicked(idx) => {
+                    Artist.similar-clicked(idx);
+                }
+            }
+
+            if Artist.description != "": VerticalLayout {
+                spacing: Palette.spacing-unit * 2;
+                Text {
+                    text: Artist.about-label;
+                    color: Palette.text-primary;
+                    font-size: Typography.section-header;
+                    font-weight: Typography.section-header-weight;
+                }
+                Text {
+                    text: Artist.description;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

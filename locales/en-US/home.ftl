@@ -8,6 +8,10 @@ android-home-menu = More options
 android-home-empty = Nothing here yet
 android-home-list-title = 5,000 tracks
 
+### Task 15: the album, playlist and artist pages. Only the subscriber line is a new id;
+### the rest reuse the desktop's navigation and interface messages.
+android-artist-subscribers = { $count } subscribers
+
 ### Debug builds only: the probe that fills the virtualised list with 5,000 rows so the
 ### list can be stress-tested on the phone before the Library page (task 16) reaches it.
 android-home-stress = Stress test: 5,000 rows

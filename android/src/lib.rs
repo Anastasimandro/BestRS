@@ -192,6 +192,35 @@ fn android_main(app: slint::android::AndroidApp) {
         search.set_scope_uploads_label(labels.scope_uploads.into());
         search.set_menu_label(labels.menu.into());
     }
+    // Task 15's album/playlist and artist page strings. The section titles reuse the
+    // desktop's navigation ids; the subscriber line is the one new id.
+    {
+        let labels = ytm_rs::android::controller::detail_labels();
+        let collection = window.global::<Collection>();
+        collection.set_play_label(labels.play.into());
+        collection.set_shuffle_label(labels.shuffle.into());
+        collection.set_save_label(labels.save.into());
+        collection.set_unsave_label(labels.unsave.into());
+        collection.set_retry_label(labels.retry.into());
+        collection.set_menu_label(labels.menu.into());
+        collection.set_empty_label(labels.empty.into());
+        collection.set_load_failed_label(labels.load_failed.into());
+
+        let artist = window.global::<Artist>();
+        artist.set_play_label(labels.play.into());
+        artist.set_shuffle_label(labels.shuffle.into());
+        artist.set_subscribe_label(labels.subscribe.into());
+        artist.set_subscribed_label(labels.subscribed.into());
+        artist.set_retry_label(labels.retry.into());
+        artist.set_menu_label(labels.menu.into());
+        artist.set_empty_label(labels.empty.into());
+        artist.set_top_songs_label(labels.top_songs.into());
+        artist.set_albums_label(labels.albums.into());
+        artist.set_from_library_label(labels.from_library.into());
+        artist.set_featured_label(labels.featured_on.into());
+        artist.set_similar_label(labels.similar.into());
+        artist.set_about_label(labels.about.into());
+    }
     {
         let nav = nav.clone();
         let weak = window.as_weak();
@@ -213,6 +242,8 @@ fn android_main(app: slint::android::AndroidApp) {
                 if let (Some(controller), Some(images)) = (controller.as_ref(), images.as_ref()) {
                     publish_explore(&window, controller, images);
                     publish_search(&window, controller, images);
+                    publish_collection(&window, controller, images);
+                    publish_artist(&window, controller, images);
                 }
             }
         });
@@ -340,19 +371,29 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
-        // The catalogue taps open album/playlist/artist pages (task 15) and play (tasks
-        // 18-22); until then they are logged, so the bridge is visible on the device.
-        window.global::<Explore>().on_card_clicked(|shelf, item| {
-            log::info!("android controller: explore card shelf {shelf} item {item} tapped");
-        });
+        // The catalogue taps open album/playlist/artist pages (task 15); songs play
+        // (tasks 18-22), so they are logged until then.
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Explore>().on_card_clicked(move |shelf, item| {
+                if let Some((page, title)) = controller.explore_card_page(shelf.max(0) as usize, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Explore>().on_mood_card_clicked(move |shelf, item| {
+                if let Some((page, title)) = controller.mood_card_page(shelf.max(0) as usize, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
         window.global::<Explore>().on_song_clicked(|row| {
-            log::info!("android controller: explore song {row} tapped");
-        });
-        window.global::<Explore>().on_mood_card_clicked(|shelf, item| {
-            log::info!("android controller: mood shelf {shelf} item {item} tapped");
+            log::info!("android controller: explore song {row} tapped; playback is task 18");
         });
         window.global::<Explore>().on_mood_song_clicked(|shelf, row| {
-            log::info!("android controller: mood shelf {shelf} song {row} tapped");
+            log::info!("android controller: mood shelf {shelf} song {row} tapped; playback is task 18");
         });
         // Task 14: Search. The box's text restarts the debounce in Rust; submitting (Enter
         // or a picked suggestion) sends the query; clearing returns to the recents; the
@@ -413,41 +454,196 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
-        window.global::<Search>().on_hit_clicked(|index| {
-            log::info!("android controller: search hit {index} tapped");
-        });
-        window.global::<Search>().on_top_clicked(|| {
-            log::info!("android controller: search top result tapped");
-        });
+        // Task 15: a result card opens its album/artist/playlist/podcast page; songs,
+        // videos and episodes play (tasks 18-22), so they are logged until then.
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Search>().on_hit_clicked(move |item| {
+                if let Some((page, title)) = controller.search_card_page(ytm_rs::android::controller::SearchCard::Hits, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Search>().on_top_clicked(move || {
+                if let Some((page, title)) = controller.search_card_page(ytm_rs::android::controller::SearchCard::Top, 0) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Search>().on_album_clicked(move |item| {
+                if let Some((page, title)) = controller.search_card_page(ytm_rs::android::controller::SearchCard::Albums, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Search>().on_artist_clicked(move |item| {
+                if let Some((page, title)) = controller.search_card_page(ytm_rs::android::controller::SearchCard::Artists, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Search>().on_playlist_clicked(move |item| {
+                if let Some((page, title)) = controller.search_card_page(ytm_rs::android::controller::SearchCard::Playlists, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Search>().on_podcast_clicked(move |item| {
+                if let Some((page, title)) = controller.search_card_page(ytm_rs::android::controller::SearchCard::Podcasts, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
         window.global::<Search>().on_song_clicked(|row| {
-            log::info!("android controller: search song {row} tapped");
-        });
-        window.global::<Search>().on_album_clicked(|item| {
-            log::info!("android controller: search album {item} tapped");
-        });
-        window.global::<Search>().on_artist_clicked(|item| {
-            log::info!("android controller: search artist {item} tapped");
-        });
-        window.global::<Search>().on_playlist_clicked(|item| {
-            log::info!("android controller: search playlist {item} tapped");
-        });
-        window.global::<Search>().on_podcast_clicked(|item| {
-            log::info!("android controller: search podcast {item} tapped");
+            log::info!("android controller: search song {row} tapped; playback is task 18");
         });
         window.global::<Search>().on_video_clicked(|row| {
-            log::info!("android controller: search video {row} tapped");
+            log::info!("android controller: search video {row} tapped; playback is task 18");
         });
         window.global::<Search>().on_episode_clicked(|row| {
-            log::info!("android controller: search episode {row} tapped");
+            log::info!("android controller: search episode {row} tapped; playback is task 18");
         });
-        // The album/playlist/artist pages (task 15) and playback (tasks 18-22) consume
-        // these taps; until then they are logged, so the bridge is visible on the device.
-        window.global::<Home>().on_shelf_item_clicked(|shelf, item| {
-            log::info!("android controller: shelf {shelf} item {item} tapped");
-        });
+        // Task 15: a Home shelf card opens its album/playlist/artist page; a song plays
+        // (tasks 18-22), so it is logged until then.
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Home>().on_shelf_item_clicked(move |shelf, item| {
+                if let Some((page, title)) = controller.home_card_page(shelf.max(0) as usize, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
         window.global::<Home>().on_row_clicked(|row| {
-            log::info!("android controller: row {row} tapped");
+            log::info!("android controller: row {row} tapped; playback is task 18");
         });
+
+        // Task 15: the album/playlist page. Play/Shuffle ask the backend for the collection's
+        // songs (the resolver is task 18, so it logs the queue); Save toggles it in the
+        // account library; Back pops it through the shell. The list reports its offset so
+        // returning to the page keeps the position.
+        {
+            let controller = controller.clone();
+            window.global::<Collection>().on_play(move || {
+                controller.play_open();
+            });
+        }
+        {
+            let controller = controller.clone();
+            window.global::<Collection>().on_shuffle(move || {
+                controller.shuffle_open();
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Collection>().on_save(move || {
+                controller.toggle_save();
+                if let Some(window) = weak.upgrade() {
+                    publish_collection(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Collection>().on_retry(move || {
+                controller.retry_collection();
+                if let Some(window) = weak.upgrade() {
+                    publish_collection(&window, &controller, &images);
+                }
+            });
+        }
+        window.global::<Collection>().on_song_clicked(|row| {
+            log::info!("android controller: collection song {row} tapped; playback is task 18");
+        });
+        {
+            let controller = controller.clone();
+            window.global::<Collection>().on_scrolled(move |y| {
+                controller.set_collection_scroll(y as f64);
+            });
+        }
+
+        // Task 15: the artist page, the same actions plus Subscribe and the related shelves
+        // (albums, the songs in your library, featured on, fans might also like).
+        {
+            let controller = controller.clone();
+            window.global::<Artist>().on_play(move || {
+                controller.play_open_artist();
+            });
+        }
+        {
+            let controller = controller.clone();
+            window.global::<Artist>().on_shuffle(move || {
+                controller.shuffle_open_artist();
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Artist>().on_subscribe(move || {
+                controller.toggle_subscribe();
+                if let Some(window) = weak.upgrade() {
+                    publish_artist(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            window.global::<Artist>().on_retry(move || {
+                controller.retry_artist();
+                if let Some(window) = weak.upgrade() {
+                    publish_artist(&window, &controller, &images);
+                }
+            });
+        }
+        window.global::<Artist>().on_song_clicked(|row| {
+            log::info!("android controller: artist top song {row} tapped; playback is task 18");
+        });
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Artist>().on_album_clicked(move |item| {
+                if let Some((page, title)) = controller.artist_card_page(0, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Artist>().on_library_clicked(move |item| {
+                if let Some((page, title)) = controller.artist_card_page(1, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Artist>().on_playlist_clicked(move |item| {
+                if let Some((page, title)) = controller.artist_card_page(2, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
+            window.global::<Artist>().on_similar_clicked(move |item| {
+                if let Some((page, title)) = controller.artist_card_page(3, item.max(0) as usize) {
+                    open_page(&nav, &weak, &controller, &images, page, &title);
+                }
+            });
+        }
+        {
+            let controller = controller.clone();
+            window.global::<Artist>().on_scrolled(move |y| {
+                controller.set_artist_scroll(y as f64);
+            });
+        }
 
         // Task 11's on-device proof: 5,000 rows through the virtualised list. Debug builds
         // only, like the probes above; release never lays the button out nor wires this.
@@ -527,6 +723,8 @@ fn android_main(app: slint::android::AndroidApp) {
                     publish_home(&window, &controller, &images);
                     publish_explore(&window, &controller, &images);
                     publish_search(&window, &controller, &images);
+                    publish_collection(&window, &controller, &images);
+                    publish_artist(&window, &controller, &images);
                 }
             }
         });
@@ -863,6 +1061,90 @@ fn publish_search(
     search.set_podcasts(ModelRc::new(VecModel::from(card_items(&view.results.podcasts, images, &mut cache))));
     search.set_videos(ModelRc::new(VecModel::from(row_items(&view.results.videos, images, &mut cache))));
     search.set_episodes(ModelRc::new(VecModel::from(row_items(&view.results.episodes, images, &mut cache))));
+}
+
+/// Opens an album/playlist/artist page from a tapped card (task 15): the shell page is
+/// pushed, the controller is told, and the navigation and the page's global are
+/// republished. The page then loads through `Resp::Collection`/`Resp::Artist`.
+fn open_page(
+    nav: &ytm_rs::android::controller::Navigator,
+    weak: &slint::Weak<MainWindow>,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+    page: ytm_rs::android::controller::PageRef,
+    title: &str,
+) {
+    if page.is_artist() {
+        nav.push_artist(page.id().to_owned());
+        controller.open_artist(page.id(), title);
+    } else {
+        nav.push_collection(page.clone());
+        controller.open_collection(&page);
+    }
+    if let Some(window) = weak.upgrade() {
+        publish_nav(nav, &window.global::<Nav>());
+        publish_collection(&window, controller, images);
+        publish_artist(&window, controller, images);
+    }
+}
+
+/// Writes the controller's album/playlist view into the `Collection` global (task 15): the
+/// header, the Save button and the virtualised track list. Artwork goes through the image
+/// pipeline like every other picture.
+fn publish_collection(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let view = controller.collection();
+    let collection = window.global::<Collection>();
+    collection.set_loading(view.loading);
+    collection.set_error(view.error.unwrap_or_default().into());
+    collection.set_kind_label(view.kind_label.into());
+    collection.set_title(view.title.into());
+    collection.set_subtitle(view.subtitle.into());
+    collection.set_artwork(single_artwork(images, view.artwork.as_deref(), 320));
+    collection.set_description(view.description.unwrap_or_default().into());
+    collection.set_more(view.more);
+    collection.set_can_save(view.can_save);
+    collection.set_saved(view.saved);
+    collection.set_scroll_y(view.scroll_y as f32);
+    let mut cache = HashMap::new();
+    let rows: Vec<RowItem> = view.rows.iter().map(|row| row_item(row, images, &mut cache)).collect();
+    collection.set_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+/// Writes the controller's artist view into the `Artist` global (task 15): the hero, the
+/// actions, the top songs and the related shelves.
+fn publish_artist(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let view = controller.artist();
+    let artist = window.global::<Artist>();
+    artist.set_loading(view.loading);
+    artist.set_error(view.error.unwrap_or_default().into());
+    artist.set_name(view.name.into());
+    artist.set_banner(single_artwork(images, view.banner.as_deref(), 720));
+    artist.set_subscribers(view.subscribers.into());
+    artist.set_description(view.description.unwrap_or_default().into());
+    artist.set_can_subscribe(view.can_subscribe);
+    artist.set_subscribed(view.subscribed);
+    artist.set_scroll_y(view.scroll_y as f32);
+    let mut cache = HashMap::new();
+    let rows: Vec<RowItem> = view.rows.iter().map(|row| row_item(row, images, &mut cache)).collect();
+    artist.set_rows(ModelRc::new(VecModel::from(rows)));
+    artist.set_albums(ModelRc::new(VecModel::from(card_items(&view.albums, images, &mut cache))));
+    artist.set_library(ModelRc::new(VecModel::from(card_items(&view.library, images, &mut cache))));
+    artist.set_playlists(ModelRc::new(VecModel::from(card_items(&view.playlists, images, &mut cache))));
+    artist.set_similar(ModelRc::new(VecModel::from(card_items(&view.similar, images, &mut cache))));
+}
+
+/// One decoded picture for a page header (album art, artist banner), through the pipeline.
+fn single_artwork(images: &ytm_rs::android::images::ImagePipeline, url: Option<&str>, px: u32) -> slint::Image {
+    let mut cache = HashMap::new();
+    cached_artwork(&mut cache, images, url, px)
 }
 
 /// Fills task 11's virtualised list (`Home.list-rows`) from the controller. Like Home, it
