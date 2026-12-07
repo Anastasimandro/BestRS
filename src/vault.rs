@@ -6,8 +6,9 @@
 //! secret is split over numbered entries: `name`, `name #2`, `name #3`, …
 //! Linux without a Secret Service running, a Keychain that refuses, and other
 //! systems keep the secret in a file only this user can read, in the data folder.
-//! Android has no credential store at all and none may be pulled in (D9, D15): the
-//! file is the only backend there, in the session folder (task 04).
+//! Android has no credential store at all and none may be pulled in (D9, D15): there the
+//! file is the only backend, in the session folder (task 04), wrapped with a key the
+//! Android Keystore never exports (task 23b, `android::keystore`).
 
 use std::path::Path;
 
@@ -207,25 +208,54 @@ mod either {
 #[cfg(all(not(windows), not(target_os = "android")))]
 use either as backend;
 
-/// Android: no credential store exists and none may be pulled in (D9, D15): the
-/// secrets are owner-only files in the session folder the platform layer made under
-/// noBackupFilesDir, which device backups and transfers never copy. The per-app
-/// sandbox already walls the folder off from every other app, so the Keystore
-/// wrapping BitChord puts its cookies in (its `EncryptedPrefs`, with the self-repair
-/// for keysets that stop matching the device after a restore) buys nothing here:
-/// that machinery exists because its file *can* be copied by a backup, this one
-/// can't. The caller's `data_dir` is filesDir — right for downloads and caches,
-/// wrong for cookies — so the folder is decided here, not by the caller.
+/// Android: no credential store exists and none may be pulled in (D9, D15), so the
+/// secrets are files in the session folder the platform layer made under
+/// noBackupFilesDir — which device backups and transfers never copy — each wrapped with
+/// AES-256-GCM under a key the Android Keystore owns and does not export (task 23b).
+/// The sandbox and `0600` still guard the files; the wrapper covers the copy that leaves
+/// the sandbox (root, an image, a backup taken despite `allowBackup="false"`). A key that
+/// no longer matches (a restore, a cleared Keystore) leaves the ciphertext unreadable by
+/// design: the vault reports "no secret" and the user signs in again. The caller's
+/// `data_dir` is filesDir — right for downloads and caches, wrong for cookies — so the
+/// folder is decided here, not by the caller.
 #[cfg(target_os = "android")]
 mod backend {
     use std::path::Path;
 
-    pub fn get(key: &str, _data_dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
-        super::file::get(key, crate::android::platform::session_dir())
+    /// Marks a Keystore-wrapped file. Files written before task 23b have no prefix and
+    /// are read as plaintext, then rewrapped by the next save.
+    const MAGIC: &[u8] = b"BRSK1";
+
+    pub fn get(key: &str, data_dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+        let Some(raw) = super::file::get(key, crate::android::platform::session_dir())? else {
+            return Ok(None);
+        };
+        let Some(wrapped) = raw.strip_prefix(MAGIC) else {
+            // An earlier build's plaintext secret: hand it over and wrap it now, so the
+            // upgrade closes the hole instead of waiting for the next save.
+            match set(key, data_dir, &raw) {
+                Ok(()) => log::info!("vault: wrapped the plaintext {key} with the Android Keystore"),
+                Err(e) => log::warn!("vault: couldn't wrap the plaintext {key}: {e:#}"),
+            }
+            return Ok(Some(raw));
+        };
+        match crate::android::keystore::open(wrapped) {
+            Ok(secret) => Ok(Some(secret)),
+            Err(e) => {
+                // Unreadable ciphertext is not a crash: the next sign-in overwrites it
+                // with a secret the current key wraps.
+                log::warn!("vault: couldn't unwrap {key} with the Android Keystore: {e:#}");
+                Ok(None)
+            }
+        }
     }
 
     pub fn set(key: &str, _data_dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
-        super::file::set(key, crate::android::platform::session_dir(), secret)
+        let wrapped = crate::android::keystore::seal(secret)?;
+        let mut file = Vec::with_capacity(MAGIC.len() + wrapped.len());
+        file.extend_from_slice(MAGIC);
+        file.extend_from_slice(&wrapped);
+        super::file::set(key, crate::android::platform::session_dir(), &file)
     }
 
     pub fn delete(key: &str, _data_dir: &Path) -> anyhow::Result<()> {

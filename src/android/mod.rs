@@ -9,6 +9,7 @@
 //! `images` is the artwork pipeline and the precomputed blur (11).
 
 pub mod diagnostics;
+pub mod keystore;
 pub mod platform;
 
 /// The token catalogue (task 08). The file lives in `src/android/` but is declared in
