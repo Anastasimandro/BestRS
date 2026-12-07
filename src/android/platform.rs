@@ -334,6 +334,115 @@ pub fn audio_self_check(audio: &AudioHandle) {
     }
 }
 
+// --- Anonymous stream self-check (task 18a) ---
+
+/// Whether the next launch should prove anonymous playback (task 18a) instead of playing
+/// the task 06 tone. `adb shell run-as io.bestrs touch files/stream-self-check` asks for
+/// it, once: the marker is removed when the check starts. Debug builds only.
+#[cfg(debug_assertions)]
+pub fn stream_self_check_requested() -> bool {
+    data_dir().join("stream-self-check").exists()
+}
+
+/// Debug builds only, like the tone above: proves the anonymous resolver on the phone,
+/// end to end, through the same code the queue will use in task 19. The task 06 tone
+/// shows the engine; this shows a real song: the visionOS client resolves it (no account,
+/// no external binary), `stream` buffers and downloads it, `stream::decoder` decodes it,
+/// and `AudioCmd::Start` plays it.
+///
+/// If the file URL is cut at the 1 MiB mark (the visionOS limit), the engine stops with
+/// `Interrupted`; the retry reopens at that position and, because `start_stream` has set
+/// `visionos_hls`, resolves the HLS segments instead. Every step is logged under `bestrs`,
+/// so `adb logcat -s bestrs` tells the whole story. Release builds compile nothing here.
+#[cfg(debug_assertions)]
+pub fn stream_self_check(backend: &Backend, audio: &AudioHandle) {
+    use crate::audio::AudioCmd;
+    use crate::backend::Req;
+
+    // A track the anonymous visionOS client already proves in `opus.rs`'s live tests. Any
+    // normal YouTube Music id plays; this one is not age-restricted and has a known Opus
+    // stream, so the probe exercises the same codec path as a song from Home.
+    const VIDEO_ID: &str = "zuO2fClon98";
+    const ATTEMPTS: u64 = 2;
+    /// Network + visitor data + buffer + decoder before a song can start.
+    const START_TIMEOUT: Duration = Duration::from_secs(30);
+    /// Long enough to cross the 1 MiB cutoff of the visionOS file URLs at ~128-256 kbps.
+    const PLAY_FOR: Duration = Duration::from_secs(80);
+
+    let marker = data_dir().join("stream-self-check");
+    if !marker.exists() {
+        return;
+    }
+    let _ = std::fs::remove_file(&marker);
+
+    let (backend, audio) = (backend.clone(), audio.clone());
+    let spawned = std::thread::Builder::new().name("stream-self-check".into()).spawn(move || {
+        let mut at = Duration::ZERO;
+        for attempt in 1..=ATTEMPTS {
+            let generation = attempt;
+            audio.status.wanted_gen.store(generation, Ordering::Relaxed);
+            log::info!(
+                "stream self-check: anonymous play of {VIDEO_ID} (attempt {attempt}, from {at:?}); Android has no yt-dlp and no Node"
+            );
+            backend.request(Req::Play {
+                video_id: VIDEO_ID.to_owned(),
+                generation,
+                at,
+                report: false,
+                song_of: None,
+                song: None,
+            });
+
+            let deadline = Instant::now() + START_TIMEOUT;
+            while !audio.status.started(generation) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            if !audio.status.started(generation) {
+                log::warn!(
+                    "stream self-check: {VIDEO_ID} did not start (attempt {attempt}); the play and stream lines above say why"
+                );
+                return;
+            }
+            log::info!(
+                "stream self-check: {VIDEO_ID} is playing at {:?} of {:?} (attempt {attempt})",
+                audio.status.position(),
+                audio.status.duration()
+            );
+
+            let watch = Instant::now();
+            while watch.elapsed() < PLAY_FOR && audio.status.playing.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            let position = audio.status.position();
+            let duration = audio.status.duration();
+            if audio.status.playing.load(Ordering::Relaxed) {
+                log::info!(
+                    "stream self-check: {VIDEO_ID} still playing after {} s at {position:?} of {duration:?}; the anonymous stream holds",
+                    PLAY_FOR.as_secs()
+                );
+                audio.send(AudioCmd::Stop);
+                return;
+            }
+            // The engine stopped by itself: the song ended, or the download was cut.
+            if duration.is_some_and(|d| position + Duration::from_secs(2) >= d) {
+                log::info!("stream self-check: {VIDEO_ID} finished at {position:?}; anonymous playback works end to end");
+                return;
+            }
+            log::warn!(
+                "stream self-check: {VIDEO_ID} stopped at {position:?} of {duration:?} (attempt {attempt}); reopening there, which uses the HLS fallback if the file URL was cut"
+            );
+            // The download task sets `visionos_hls` as it finishes; let it land before the
+            // reopen, or the retry would take the same cut file path again.
+            std::thread::sleep(Duration::from_secs(2));
+            at = position;
+        }
+        log::error!("stream self-check: {VIDEO_ID} did not play after {ATTEMPTS} attempts");
+    });
+    if spawned.is_err() {
+        log::warn!("stream self-check: couldn't spawn the driver thread");
+    }
+}
+
 // --- Awake: the wake lock the playing state holds (02 §7) ---
 
 /// The wake lock, as a global reference so it survives between state changes: created

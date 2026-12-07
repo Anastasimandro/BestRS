@@ -66,8 +66,17 @@ fn android_main(app: slint::android::AndroidApp) {
     // volume, pause/resume, position) — the on-device proof for this task while the
     // stream resolver that plays real songs is still task 18.
     let _audio = ytm_rs::android::platform::start_audio();
+    // Task 18a: when `files/stream-self-check` exists, this launch proves the anonymous
+    // resolver with a real song instead of task 06's tone; both drive the same player, so
+    // only one runs at a time. The check removes the marker itself, so it runs once.
     #[cfg(debug_assertions)]
-    ytm_rs::android::platform::audio_self_check(_audio);
+    let stream_self_check = ytm_rs::android::platform::stream_self_check_requested();
+    #[cfg(debug_assertions)]
+    if stream_self_check {
+        log::info!("stream self-check: asked for by files/stream-self-check; skipping the task 06 tone");
+    } else {
+        ytm_rs::android::platform::audio_self_check(_audio);
+    }
 
     // Task 07: the network. The proxy setting is settled first (always direct on Android:
     // there is no proxy screen, and the system one doesn't reach rustls), then the
@@ -80,6 +89,12 @@ fn android_main(app: slint::android::AndroidApp) {
     // window does.
     let (controller, images) = match ytm_rs::android::platform::start_backend(_audio) {
         Some((backend, responses)) => {
+            // Task 18a: the anonymous stream probe, once the backend that resolves and
+            // buffers it exists. Debug builds only; release never compiles the function.
+            #[cfg(debug_assertions)]
+            if stream_self_check {
+                ytm_rs::android::platform::stream_self_check(&backend, _audio);
+            }
             // Only when `adb shell run-as io.bestrs touch files/network-self-check` asked:
             // one Home request through the real wait-and-retry path, from start to end
             // (`adb logcat -s bestrs`). Debug builds only, never in release.
