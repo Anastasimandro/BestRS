@@ -1,6 +1,8 @@
 package io.bestrs
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebStorage
@@ -27,10 +29,18 @@ object SessionStore {
      * Clears the browser's jar. Best effort: a phone with no WebView provider is a reason
      * for the next sign-in to be less convenient, not for signing out to crash.
      * `@JvmStatic` so Rust reaches it with one `call_static_method` (see `platform.rs`).
+     *
+     * Rust calls this from its backend thread, and `removeAllCookies` refuses a thread
+     * without a Looper ("must be called on a thread with a running Looper", seen on
+     * `garnet`). The sign-out clear is therefore posted to the main thread; until it runs,
+     * the app's own session is already gone and the next [LoginActivity] still clears the
+     * jar before loading Google.
      */
     @JvmStatic
     fun clearGoogleCookies(context: Context) {
-        clearGoogleCookies(context, Runnable {})
+        Handler(Looper.getMainLooper()).post {
+            clearGoogleCookies(context, Runnable {})
+        }
     }
 
     /**
