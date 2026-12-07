@@ -1156,6 +1156,50 @@ impl Backend {
         });
     }
 
+    /// Debug builds only (task 18b-ii-b): proves a signed-in, non-Premium stream plays past
+    /// the ~1 MiB cut once the request carries a BotGuard PO token. It resolves a track
+    /// through `webmusic` (which mints and attaches the token on Android) and asks
+    /// googlevideo for 64 KiB at offset 1 MiB: a 206 proves the token lifted the cut, on the
+    /// same URL the engine streams. `android::platform::signed_stream_self_check` runs it
+    /// from a marker; signed out, it only says so.
+    #[cfg(all(target_os = "android", debug_assertions))]
+    pub fn signed_stream_self_check(&self) {
+        const TRACK: &str = "zuO2fClon98";
+        let this = self.clone();
+        self.rt.spawn(async move {
+            if this.api.account().is_none() {
+                log::warn!("signed stream self-check: signed out; sign in first (Settings > Sign in)");
+                return;
+            }
+            let stream = match this.resolve_from(Source::WebMusic, TRACK, true).await {
+                Ok(s) => s,
+                Err(e) => {
+                    log::warn!("signed stream self-check: resolving {TRACK} failed: {e:#}");
+                    return;
+                }
+            };
+            let crate::stream::Media::File(url) = &stream.media else {
+                log::info!("signed stream self-check: {TRACK} resolved to segments; nothing to range-fetch");
+                return;
+            };
+            let from = 1u64 << 20;
+            let to = from + 65_535;
+            let request = this
+                .http()
+                .get(url.as_str())
+                .header("User-Agent", stream.user_agent.as_str())
+                .header("Range", format!("bytes={from}-{to}"));
+            match request.send().await {
+                Ok(r) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => {
+                    let n = r.bytes().await.map(|b| b.len()).unwrap_or(0);
+                    log::info!("signed stream self-check: googlevideo served {n} bytes at offset {from}; the PO token lifted the 1 MiB cut");
+                }
+                Ok(r) => log::warn!("signed stream self-check: HTTP {} at offset {from}; the cut stands", r.status()),
+                Err(e) => log::warn!("signed stream self-check: request failed: {e:#}"),
+            }
+        });
+    }
+
     pub fn spawn<F: Future<Output = ()> + Send + 'static>(&self, f: F) {
         self.rt.spawn(f);
     }
@@ -2642,10 +2686,18 @@ impl Backend {
             Err(e) if needs_account(&e) => {
                 log::info!("{video_id} needs a signed-in player ({e:#})");
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
-                if self.is_premium(&session).await {
+                // Android: the signed web player plays a non-Premium account's age-restricted
+                // songs too, once the request carries a BotGuard PO token (18b-ii). The
+                // desktop keeps the Premium gate: without a token a non-Premium signed URL is
+                // cut at ~1 MiB, so it hands these to yt-dlp instead.
+                #[cfg(target_os = "android")]
+                let signed_web = true;
+                #[cfg(not(target_os = "android"))]
+                let signed_web = self.is_premium(&session).await;
+                if signed_web {
                     match self.resolve_from(Source::WebMusic, video_id, !best).await {
                         Ok(s) => return Ok((Source::WebMusic, s)),
-                        Err(e) => log::warn!("web music player failed ({e:#}); using yt-dlp"),
+                        Err(e) => log::warn!("web music player failed ({e:#}); trying the feed"),
                     }
                 }
                 // Should visionOS ask to sign in for an episode of a podcast added by RSS

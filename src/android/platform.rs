@@ -505,6 +505,28 @@ pub fn potoken_self_check() {
     }
 }
 
+// --- Signed stream past 1 MiB self-check (task 18b-ii-b) ---
+
+/// Whether the next launch should prove a signed-in stream plays past the ~1 MiB cut.
+/// `adb shell run-as io.bestrs touch files/signed-stream-self-check` asks for it, once.
+#[cfg(debug_assertions)]
+pub fn signed_stream_self_check_requested() -> bool {
+    data_dir().join("signed-stream-self-check").exists()
+}
+
+/// Debug builds only: consumes the marker and lets the backend resolve a track through the
+/// signed web player (which mints and attaches the PO token) and range-fetch past 1 MiB.
+/// Signed out, it only says so, so a signed-out launch is never a false failure.
+#[cfg(debug_assertions)]
+pub fn signed_stream_self_check(backend: &Backend) {
+    let marker = data_dir().join("signed-stream-self-check");
+    if !marker.exists() {
+        return;
+    }
+    let _ = std::fs::remove_file(&marker);
+    backend.signed_stream_self_check();
+}
+
 // --- Awake: the wake lock the playing state holds (02 §7) ---
 
 /// The wake lock, as a global reference so it survives between state changes: created

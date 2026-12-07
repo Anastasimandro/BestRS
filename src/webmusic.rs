@@ -2,9 +2,10 @@
 //! visionOS client refuses: Music Premium only, age-restricted, and episodes of
 //! podcasts added by RSS (whose audio is the feed's own file, see [`Feed`]).
 //!
-//! Its stream URLs carry challenges that [`crate::jsc`] solves. Premium accounts need
-//! no PO token for them, so this path is used only when the account has Premium;
-//! otherwise googlevideo cuts the stream off after about 1 MiB.
+//! Its stream URLs carry challenges that [`crate::jsc`] solves. On Android a non-Premium
+//! account's stream also needs a BotGuard PO token (18b-ii): without one googlevideo cuts
+//! it off after about 1 MiB. Premium needs no token; the desktop's non-Premium
+//! age-restricted songs go to yt-dlp instead.
 //! Mirrors yt-dlp's `web_music` client; update together if YouTube changes it.
 
 use std::path::Path;
@@ -352,8 +353,8 @@ impl Session {
 
     /// The web player's answer for `video_id`, if it's playable. `sts`: the player
     /// script's signature timestamp, see [`player_body`].
-    async fn player(&self, http: &reqwest::Client, video_id: &str, sts: u32) -> anyhow::Result<Value> {
-        let resp = self.post(http, "https://music.youtube.com", "player", ("67", VERSION, UA), player_body(video_id, sts)).await?;
+    async fn player(&self, http: &reqwest::Client, video_id: &str, sts: u32, po_token: Option<&str>) -> anyhow::Result<Value> {
+        let resp = self.post(http, "https://music.youtube.com", "player", ("67", VERSION, UA), player_body(video_id, sts, po_token)).await?;
         let status = &resp["playabilityStatus"];
         if status["status"] != "OK" {
             anyhow::bail!("{}: {}", status["status"].as_str().unwrap_or("UNPLAYABLE"), status["reason"].as_str().unwrap_or("no reason given"));
@@ -369,13 +370,17 @@ impl Session {
     /// the solver's own time limit, and a failure isn't retried for 10 minutes.
     pub async fn feed(&self, http: &reqwest::Client, solver: &Solver, video_id: &str) -> anyhow::Result<Option<Feed>> {
         let player = solver.player(http).await?;
-        feed_of(&self.player(http, video_id, player.sts).await?)
+        feed_of(&self.player(http, video_id, player.sts, None).await?)
     }
 
     /// `opus`: Premium's Opus (774) first; otherwise AAC, which downloads save as .m4a.
     pub async fn audio_stream(&self, http: &reqwest::Client, solver: &Solver, video_id: &str, opus: bool) -> anyhow::Result<Audio> {
         let player = solver.player(http).await?;
-        let resp = self.player(http, video_id, player.sts).await?;
+        // Android mints a content-bound PO token here; it is what keeps googlevideo from
+        // cutting the signed URL at ~1 MiB on a non-Premium account (18b-ii). Desktop has
+        // no minter and hands these songs to yt-dlp, so this is None there.
+        let token = po_token(video_id).await;
+        let resp = self.player(http, video_id, player.sts, token.as_deref()).await?;
         if let Some(feed) = feed_of(&resp)? {
             return Ok(Audio::Feed(feed));
         }
@@ -429,15 +434,36 @@ pub struct Feed {
 /// The web player's request for `video_id`. Without `sts` (the player script's
 /// signature timestamp) it answers "UNPLAYABLE: The page needs to be reloaded", for an
 /// episode of a podcast added by RSS too.
-fn player_body(video_id: &str, sts: u32) -> Value {
-    json!({
+/// A content-bound PO token for `video_id`, when the platform can mint one. On Android the
+/// signed web player's URLs are cut at ~1 MiB without it (18b-ii); the desktop hands a
+/// non-Premium age-restricted song to yt-dlp instead, so it mints nothing here.
+#[cfg(target_os = "android")]
+async fn po_token(video_id: &str) -> Option<String> {
+    let video_id = video_id.to_owned();
+    // Minting blocks (JNI + a headless WebView); keep it off the async reactor.
+    tokio::task::spawn_blocking(move || crate::android::potoken::mint(&video_id)).await.ok().flatten()
+}
+
+#[cfg(not(target_os = "android"))]
+async fn po_token(_video_id: &str) -> Option<String> {
+    None
+}
+
+fn player_body(video_id: &str, sts: u32, po_token: Option<&str>) -> Value {
+    let mut body = json!({
         // English: why it can't play is matched as English text (`ui::responses`).
         "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": ENGLISH.hl, "gl": ENGLISH.gl}},
         "videoId": video_id,
         "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": sts}},
         "contentCheckOk": true,
         "racyCheckOk": true,
-    })
+    });
+    // The BotGuard token that lifts the ~1 MiB cut off a signed WEB_REMIX stream (18b-ii).
+    // Without it a non-Premium account's stream stops mid-song; Premium needs no token.
+    if let Some(token) = po_token {
+        body["serviceIntegrityDimensions"] = json!({ "poToken": token });
+    }
+    body
 }
 
 /// The web player's `isExternallyHostedPodcast`: its one progressive format is the
@@ -493,10 +519,15 @@ mod tests {
     #[test]
     fn the_player_is_asked_with_the_signature_timestamp() {
         // An RSS episode's lookup too: without it, "The page needs to be reloaded".
-        let body = player_body("M77cW_SUPm4", 20412);
+        let body = player_body("M77cW_SUPm4", 20412, None);
         assert_eq!(body["videoId"], "M77cW_SUPm4");
         assert_eq!(body["playbackContext"]["contentPlaybackContext"]["signatureTimestamp"], 20412);
         assert_eq!(body["context"]["client"]["clientName"], "WEB_REMIX");
+        // No token: no serviceIntegrityDimensions (the desktop's signed path).
+        assert!(body.get("serviceIntegrityDimensions").is_none());
+        // With a BotGuard token (Android, 18b-ii): the player body carries it.
+        let with = player_body("M77cW_SUPm4", 20412, Some("pot"));
+        assert_eq!(with["serviceIntegrityDimensions"]["poToken"], "pot");
     }
 
     #[test]

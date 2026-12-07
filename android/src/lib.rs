@@ -79,6 +79,9 @@ fn android_main(app: slint::android::AndroidApp) {
     // engine (the minter is a self-contained WebView), so the marker is consumed right here.
     #[cfg(debug_assertions)]
     let potoken_self_check = ytm_rs::android::platform::potoken_self_check_requested();
+    // Task 18b-ii-b: the signed-stream probe needs the backend (and a signed-in account).
+    #[cfg(debug_assertions)]
+    let signed_stream_self_check = ytm_rs::android::platform::signed_stream_self_check_requested();
     #[cfg(debug_assertions)]
     if stream_self_check {
         log::info!("stream self-check: asked for by files/stream-self-check; skipping the task 06 tone");
@@ -92,7 +95,7 @@ fn android_main(app: slint::android::AndroidApp) {
         log::info!("potoken self-check: asked for by files/potoken-self-check; skipping the task 06 tone");
     }
     #[cfg(debug_assertions)]
-    if !stream_self_check && !jsc_self_check && !potoken_self_check {
+    if !stream_self_check && !jsc_self_check && !potoken_self_check && !signed_stream_self_check {
         ytm_rs::android::platform::audio_self_check(_audio);
     }
     #[cfg(debug_assertions)]
@@ -119,6 +122,12 @@ fn android_main(app: slint::android::AndroidApp) {
             #[cfg(debug_assertions)]
             if jsc_self_check {
                 ytm_rs::android::platform::jsc_self_check(&backend);
+            }
+            // Task 18b-ii-b: the signed stream past 1 MiB, once the backend that resolves it
+            // exists. Debug builds only; signed out, the probe just says so.
+            #[cfg(debug_assertions)]
+            if signed_stream_self_check {
+                ytm_rs::android::platform::signed_stream_self_check(&backend);
             }
             // Only when `adb shell run-as io.bestrs touch files/network-self-check` asked:
             // one Home request through the real wait-and-retry path, from start to end
