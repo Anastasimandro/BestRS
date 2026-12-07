@@ -223,7 +223,7 @@ mod backend {
     use std::path::Path;
 
     /// Marks a Keystore-wrapped file. Files written before task 23b have no prefix and
-    /// are read as plaintext, then rewrapped by the next save.
+    /// are read as plaintext and rewrapped on the spot.
     const MAGIC: &[u8] = b"BRSK1";
 
     pub fn get(key: &str, data_dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
