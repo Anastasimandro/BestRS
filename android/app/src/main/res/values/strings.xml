@@ -3,4 +3,7 @@
     <!-- Task 23: the sign-in Activity's manual fallback (D10). -->
     <string name="login_paste_cookie">Paste cookies by hand</string>
     <string name="login_cookie_hint">SID=…; HSID=…; SSID=…; SAPISID=…</string>
+    <!-- Task 23: the user picks the channel on the page, then confirms. -->
+    <string name="login_use_profile">Use this profile</string>
+    <string name="login_not_signed_in">Not signed in yet: finish signing in first.</string>
 </resources>

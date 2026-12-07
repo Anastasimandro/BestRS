@@ -14,16 +14,22 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Toast
 
 /**
  * Task 23: the sign-in window.
  *
  * A WebView pointed at YouTube Music through Google's sign-in, with the WebView markers
- * stripped from its user agent. When a signed-in page lands, the youtube.com cookie header
- * is read off the WebView's jar and handed to Rust (`LoginBridge.nativeCookie`), which
- * validates it and saves the session through the same path the desktop uses. A manual
- * fallback — the `Cookie` header pasted by hand — covers a phone with no usable WebView
- * (D10).
+ * stripped from its user agent. Nothing is captured automatically: the user signs in,
+ * picks the channel/profile they want on the page, and taps "Use this profile". The
+ * youtube.com cookie header is then read off the WebView's jar and handed to Rust
+ * (`LoginBridge.nativeCookie`), which validates it and saves the session through the same
+ * path the desktop uses. A manual fallback — the `Cookie` header pasted by hand — covers a
+ * phone with no usable WebView (D10).
+ *
+ * Waiting for that tap is deliberate (BitChord's note): capturing when the page first lands
+ * on music.youtube.com races a multi-channel account's choice and can save the wrong
+ * identity. The page can take its time; the window closes only when the user says so.
  *
  * The user agent is not cosmetic: with its default `; wv`/`Version/4.0` markers, or with a
  * made-up desktop string, Google answers "el navegador o la aplicación no es seguro" after
@@ -51,18 +57,21 @@ class LoginActivity : Activity() {
             clearCache(true)
             clearHistory()
             clearFormData()
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-                    if (url.contains("music.youtube.com")) capture()
-                }
-            }
+            // Plain client: navigation stays inside this WebView (Google's flow, the
+            // account/channel menu) and nothing is captured until the user asks.
+            webViewClient = WebViewClient()
             webChromeClient = WebChromeClient()
         }
         webView = view
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(
+            Button(this).apply {
+                text = getString(R.string.login_use_profile)
+                setOnClickListener { capture() }
+            },
+        )
         root.addView(
             Button(this).apply {
                 text = getString(R.string.login_paste_cookie)
@@ -80,10 +89,17 @@ class LoginActivity : Activity() {
         )
     }
 
-    /** Reads the signed-in cookies off the WebView's jar and hands them to Rust. */
+    /**
+     * The user's confirmation: reads the signed-in cookies off the WebView's jar and hands
+     * them to Rust. Called only from "Use this profile", never on page load — a page that
+     * lands on music.youtube.com can still be mid-channel-choice.
+     */
     private fun capture() {
-        val cookie = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: return
-        if (!looksSignedIn(cookie)) return
+        val cookie = CookieManager.getInstance().getCookie("https://music.youtube.com")
+        if (cookie == null || !looksSignedIn(cookie)) {
+            Toast.makeText(this, R.string.login_not_signed_in, Toast.LENGTH_SHORT).show()
+            return
+        }
         // The activity is about to finish; flushed here so the jar is on disk for the
         // next sign-in rather than written after the window is gone (BitChord's note).
         CookieManager.getInstance().flush()
