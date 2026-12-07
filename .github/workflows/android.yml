@@ -80,6 +80,10 @@ jobs:
           clang_lib=$(find /usr/lib -name 'libclang.so' | head -n1)
           [ -n "$clang_lib" ] || clang_lib=$(find /usr/lib -name 'libclang-*.so*' | head -n1)
           echo "LIBCLANG_PATH=$(dirname "$clang_lib")" >> "$GITHUB_ENV"
+          # libclang parses with the host's headers here; Ubuntu keeps the multiarch
+          # ones (bits/libc-header-start.h, which stdio.h includes) out of its default
+          # search path for this setup.
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-I/usr/include/x86_64-linux-gnu" >> "$GITHUB_ENV"
 
       # No `cargo fmt --check`: the repo predates rustfmt (no rustfmt.toml; the desktop's
       # own workflow runs clippy and tests only), and adopting rustfmt now would rewrite
