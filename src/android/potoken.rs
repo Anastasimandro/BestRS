@@ -34,8 +34,16 @@ use crate::android::platform;
 pub fn mint(identifier: &str) -> Option<String> {
     let identifier = identifier.to_owned();
     let result = platform::with_app(|env, app| {
-        // The Rust thread has no app class loader; the Application's has (see with_app).
-        let class = LoaderContext::FromObject(app).load_class(env, jni::jni_str!("io.bestrs.PoToken"), true)?;
+        // The context object's own class loader is the boot loader: its class is a
+        // framework one (`android.app.Application`). The app classes live under the
+        // Context's class loader, which is what `Context.getClassLoader()` returns; ask
+        // for that explicitly instead of deriving it from the object (which was the first,
+        // wrong attempt: "failed to resolve Java class 'io/bestrs/PoToken'" on `garnet`).
+        let loader = env
+            .call_method(app, jni::jni_str!("getClassLoader"), jni::jni_sig!("()Ljava/lang/ClassLoader;"), &[])?
+            .l()?;
+        let loader = env.cast_local::<jni::objects::JClassLoader>(loader)?;
+        let class = LoaderContext::Loader(&loader).load_class(env, jni::jni_str!("io.bestrs.PoToken"), true)?;
         let id = env.new_string(&identifier)?;
         let value = env
             .call_static_method(
