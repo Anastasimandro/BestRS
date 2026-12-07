@@ -80,10 +80,13 @@ jobs:
           clang_lib=$(find /usr/lib -name 'libclang.so' | head -n1)
           [ -n "$clang_lib" ] || clang_lib=$(find /usr/lib -name 'libclang-*.so*' | head -n1)
           echo "LIBCLANG_PATH=$(dirname "$clang_lib")" >> "$GITHUB_ENV"
-          # libclang parses with the host's headers here; Ubuntu keeps the multiarch
-          # ones (bits/libc-header-start.h, which stdio.h includes) out of its default
-          # search path for this setup.
-          echo "BINDGEN_EXTRA_CLANG_ARGS=-I/usr/include/x86_64-linux-gnu -target x86_64-linux-gnu" >> "$GITHUB_ENV"
+          # bindgen parses QuickJS's C header for each Android target. Give it the
+          # versioned triple and the NDK sysroot: bionic's cdefs.h refuses an unversioned
+          # triple ("Unversioned target triples are not supported!"), and without the
+          # sysroot it would mix the host's glibc headers in.
+          ndk_sysroot="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android=--target=aarch64-linux-android26 --sysroot=$ndk_sysroot -D__ANDROID_API__=26" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_x86_64-linux-android=--target=x86_64-linux-android26 --sysroot=$ndk_sysroot -D__ANDROID_API__=26" >> "$GITHUB_ENV"
 
       # No `cargo fmt --check`: the repo predates rustfmt (no rustfmt.toml; the desktop's
       # own workflow runs clippy and tests only), and adopting rustfmt now would rewrite
