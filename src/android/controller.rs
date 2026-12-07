@@ -2152,6 +2152,15 @@ impl Controller {
     // Their effective visibility is crate-wide, so the public constructor needs this.
     #[allow(private_interfaces)]
     pub fn new(backend: Backend, responses: Receiver<Resp>) -> Self {
+        // A saved session is loaded by the API before the controller exists (as on the
+        // desktop, `ui::App::new`), and `Resp::LoggedIn` is only sent when the user signs
+        // in or out. Starting from the backend's answer keeps a relaunch signed in
+        // instead of painting "Not signed in" over a live account (task 23b).
+        let signed_in = backend.is_logged_in();
+        let mut search = SearchState::new();
+        search.on_logged_in(signed_in);
+        let mut library = LibraryState::new();
+        library.on_logged_in(signed_in);
         let controller = Self {
             backend,
             responses,
@@ -2160,11 +2169,11 @@ impl Controller {
             list_title: RefCell::new(String::new()),
             explore: RefCell::new(ExploreState::default()),
             mood: RefCell::new(MoodState::default()),
-            search: RefCell::new(SearchState::new()),
+            search: RefCell::new(search),
             collection: RefCell::new(CollectionState::default()),
             artist: RefCell::new(ArtistState::default()),
-            library: RefCell::new(LibraryState::new()),
-            logged_in: Cell::new(false),
+            library: RefCell::new(library),
+            logged_in: Cell::new(signed_in),
             started: std::time::Instant::now(),
             changed: Cell::new(false),
         };
