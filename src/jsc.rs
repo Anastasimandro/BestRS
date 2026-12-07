@@ -20,9 +20,63 @@ use crossbeam_channel::{RecvTimeoutError, Sender};
 use rquickjs::{Context, Runtime, qjs};
 use tokio::sync::oneshot;
 
-/// yt-dlp/ejs 0.8.0 (Unlicense; bundles meriyah, ISC, and astring, MIT).
+/// yt-dlp/ejs 0.9.0 (Unlicense; bundles meriyah, ISC, and astring, MIT).
 const LIB: &str = include_str!("../assets/ejs/yt.solver.lib.min.js");
 const CORE: &str = include_str!("../assets/ejs/yt.solver.core.min.js");
+/// The browser APIs the player's extracted code expects and QuickJS does not ship.
+/// `TextEncoder` is the one it really calls (string byte lengths); `TextDecoder` and
+/// `crypto` are guarded by feature checks, but providing them keeps the player on the
+/// same path as a browser. `atob`/`btoa` are QuickJS intrinsics.
+const SHIMS: &str = r#"
+if (typeof TextEncoder === "undefined") {
+  globalThis.TextEncoder = class {
+    encode(s) {
+      var a = [], i, c, c2, cp;
+      for (i = 0; i < s.length; i++) {
+        c = s.charCodeAt(i);
+        if (c < 0x80) a.push(c);
+        else if (c < 0x800) a.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+        else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+          c2 = s.charCodeAt(++i);
+          cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+          a.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+        } else a.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      }
+      return new Uint8Array(a);
+    }
+  };
+}
+if (typeof TextDecoder === "undefined") {
+  globalThis.TextDecoder = class {
+    decode(b) {
+      var s = "", i, c, cp;
+      for (i = 0; i < b.length; i++) {
+        c = b[i];
+        if (c < 0x80) s += String.fromCharCode(c);
+        else if (c < 0xe0) s += String.fromCharCode(((c & 31) << 6) | (b[++i] & 63));
+        else if (c < 0xf0) s += String.fromCharCode(((c & 15) << 12) | ((b[++i] & 63) << 6) | (b[++i] & 63));
+        else {
+          cp = ((c & 7) << 18) | ((b[++i] & 63) << 12) | ((b[++i] & 63) << 6) | (b[++i] & 63);
+          s += String.fromCodePoint(cp);
+        }
+      }
+      return s;
+    }
+  };
+}
+if (typeof crypto === "undefined") {
+  globalThis.crypto = { getRandomValues: function (a) { for (var i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); return a; } };
+}
+if (typeof structuredClone === "undefined") {
+  globalThis.structuredClone = function clone(v) {
+    if (v === null || typeof v !== "object") return v;
+    if (Array.isArray(v)) return v.map(clone);
+    var o = {};
+    for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k)) o[k] = clone(v[k]);
+    return o;
+  };
+}
+"#;
 /// A song's resolve and the next one's prefetch solve within seconds of each other.
 const IDLE: Duration = Duration::from_secs(20);
 /// YouTube rolls out new player versions every few days.
@@ -198,7 +252,11 @@ fn preprocess(base: &str) -> anyhow::Result<String> {
     let ctx = Context::full(&rt)?;
     ctx.with(|ctx| {
         let input = serde_json::json!({"type": "player", "player": base, "output_preprocessed": true, "requests": []});
-        let src = format!("{LIB}\nObject.assign(globalThis, lib);\n{CORE}\nJSON.stringify(jsc({input}))");
+        // 0.9.0 bundles meriyah/astring behind `require` and exports the entry point as
+        // `jsc.default`; 0.8.0 exposed them as globals and called `jsc` directly.
+        let src = format!(
+            "{SHIMS}\n{LIB}\nconst __ejs = lib.lib || lib;\nglobalThis.require = (name) => {{ const m = __ejs[name]; if (!m) throw new Error('missing EJS module ' + name); return m; }};\n{CORE}\nJSON.stringify((jsc.default || jsc)({input}))"
+        );
         let out: String = ctx.eval(src).map_err(|e| js_err(&ctx, e))?;
         let v: serde_json::Value = serde_json::from_str(&out)?;
         v["preprocessed_player"].as_str().map(str::to_owned).ok_or_else(|| anyhow::anyhow!("solver returned no player: {out:.200}"))
@@ -233,7 +291,7 @@ fn compile(pre: &str) -> anyhow::Result<Vec<u8>> {
     watchdog(&rt);
     let ctx = Context::full(&rt)?;
     // QuickJS's parser wants a NUL after the source.
-    let src = format!("var _r = {{n: null, sig: null}};\n(function (_result) {{\n{pre}\n}})(_r);\n\0");
+    let src = format!("var _r = {{n: null, sig: null}};\n(function (_result) {{\n{SHIMS}\n{pre}\n}})(_r);\n\0");
     ctx.with(|ctx| unsafe {
         let c = ctx.as_raw().as_ptr();
         let flags = (qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_COMPILE_ONLY) as i32;
