@@ -185,14 +185,12 @@ fn js_err(ctx: &rquickjs::Ctx, e: rquickjs::Error) -> anyhow::Error {
 
 /// Stop what `rt` runs from now on after `JS_LIMIT`: YouTube's script hanging would
 /// otherwise hold up every song's solve for good.
-
 fn watchdog(rt: &Runtime) {
     let deadline = Instant::now() + JS_LIMIT;
     rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
 }
 
 /// Parse the player and extract its solver functions into a standalone script.
-
 fn preprocess(base: &str) -> anyhow::Result<String> {
     let rt = Runtime::new()?;
     rt.set_max_stack_size(64 << 20);
@@ -229,7 +227,6 @@ fn load(path: &Path) -> anyhow::Result<(Runtime, Context)> {
 
 /// Compile the preprocessed solver (a function body that fills `_result`) to bytecode
 /// that defines the global `_r`.
-
 fn compile(pre: &str) -> anyhow::Result<Vec<u8>> {
     let rt = Runtime::new()?;
     rt.set_max_stack_size(64 << 20);
@@ -256,7 +253,6 @@ fn compile(pre: &str) -> anyhow::Result<Vec<u8>> {
 }
 
 /// Run bytecode from `compile` in `ctx`.
-
 fn run_bytecode(ctx: &rquickjs::Ctx, bc: &[u8]) -> anyhow::Result<()> {
     unsafe {
         let c = ctx.as_raw().as_ptr();
@@ -287,7 +283,6 @@ fn solve(ctx: &Context, n: Option<String>, sig: Option<String>) -> anyhow::Resul
 }
 
 /// `player\/5203c085\/` in iframe_api's script.
-
 fn player_id(iframe: &str) -> Option<String> {
     iframe.match_indices("player").find_map(|(i, _)| {
         let rest = iframe[i + 6..].trim_start_matches(['\\', '/']);
@@ -297,7 +292,6 @@ fn player_id(iframe: &str) -> Option<String> {
 }
 
 /// `signatureTimestamp:20732` (or `sts:20732`) in the player script.
-
 fn signature_timestamp(base: &str) -> Option<u32> {
     ["signatureTimestamp", "sts"].iter().find_map(|key| {
         base.match_indices(key).find_map(|(i, _)| {
