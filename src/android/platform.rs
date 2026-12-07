@@ -465,6 +465,46 @@ pub fn jsc_self_check(backend: &Backend) {
     backend.jsc_self_check();
 }
 
+// --- BotGuard PO token self-check (task 18b-ii) ---
+
+/// Whether the next launch should prove the BotGuard minter on the phone.
+/// `adb shell run-as io.bestrs touch files/potoken-self-check` asks for it, once: the
+/// marker is removed when the check starts. Debug builds only.
+#[cfg(debug_assertions)]
+pub fn potoken_self_check_requested() -> bool {
+    data_dir().join("potoken-self-check").exists()
+}
+
+/// Debug builds only: mints one BotGuard PO token on a background thread (the minter needs
+/// the main looper and blocks its caller, so it must not run on the UI thread) and logs
+/// whether it succeeded. A minted token is the on-device proof that the headless WebView ran
+/// Google's VM; a null token says the challenge or the WebView failed, with the reason in the
+/// `potoken:` lines above. This is the minter's half of task 18b-ii; wiring the token into the
+/// resolver follows once this holds. Release builds compile nothing here.
+#[cfg(debug_assertions)]
+pub fn potoken_self_check() {
+    let marker = data_dir().join("potoken-self-check");
+    if !marker.exists() {
+        return;
+    }
+    let _ = std::fs::remove_file(&marker);
+    let spawned = std::thread::Builder::new().name("potoken-self-check".into()).spawn(|| {
+        // A normal video id: a content-bound token is what a player request carries.
+        const IDENTIFIER: &str = "zuO2fClon98";
+        log::info!("potoken self-check: minting a BotGuard PO token for {IDENTIFIER}");
+        match crate::android::potoken::mint(IDENTIFIER) {
+            Some(token) => log::info!(
+                "potoken self-check: minted a {} char token for {IDENTIFIER}; the BotGuard WebView ran",
+                token.len()
+            ),
+            None => log::warn!("potoken self-check: no token; the potoken lines above say whether it was the WebView or the challenge"),
+        }
+    });
+    if spawned.is_err() {
+        log::warn!("potoken self-check: couldn't spawn the driver thread");
+    }
+}
+
 // --- Awake: the wake lock the playing state holds (02 §7) ---
 
 /// The wake lock, as a global reference so it survives between state changes: created

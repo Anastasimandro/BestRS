@@ -75,6 +75,10 @@ fn android_main(app: slint::android::AndroidApp) {
     // so it runs below. Neither probe wants the task 06 tone at the same time.
     #[cfg(debug_assertions)]
     let jsc_self_check = ytm_rs::android::platform::jsc_self_check_requested();
+    // Task 18b-ii: the BotGuard PO token probe. It needs neither the backend nor the audio
+    // engine (the minter is a self-contained WebView), so the marker is consumed right here.
+    #[cfg(debug_assertions)]
+    let potoken_self_check = ytm_rs::android::platform::potoken_self_check_requested();
     #[cfg(debug_assertions)]
     if stream_self_check {
         log::info!("stream self-check: asked for by files/stream-self-check; skipping the task 06 tone");
@@ -84,9 +88,15 @@ fn android_main(app: slint::android::AndroidApp) {
         log::info!("jsc self-check: asked for by files/jsc-self-check; skipping the task 06 tone");
     }
     #[cfg(debug_assertions)]
-    if !stream_self_check && !jsc_self_check {
+    if potoken_self_check {
+        log::info!("potoken self-check: asked for by files/potoken-self-check; skipping the task 06 tone");
+    }
+    #[cfg(debug_assertions)]
+    if !stream_self_check && !jsc_self_check && !potoken_self_check {
         ytm_rs::android::platform::audio_self_check(_audio);
     }
+    #[cfg(debug_assertions)]
+    ytm_rs::android::platform::potoken_self_check();
 
     // Task 07: the network. The proxy setting is settled first (always direct on Android:
     // there is no proxy screen, and the system one doesn't reach rustls), then the

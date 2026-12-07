@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en"><head><title></title><script>
+    /**
+     * BotGuard client for minting PO tokens (task 18b-ii).
+     *
+     * Adapted from BitChord's PoTokenPage.kt (GPL-3.0), which is itself the BgUtils v3.2.0
+     * page. Kept as a resource, not a Kotlin string, so the JS is not distorted by Kotlin's
+     * `$` interpolation. The script runs inside a headless WebView loaded with
+     * `loadDataWithBaseURL("https://www.youtube.com", ...)`: that origin and the real DOM
+     * are what BotGuard's environment checks look for. The two HTTP calls
+     * (Create/GenerateIT) are done by Kotlin, so this page needs no network
+     * (`blockNetworkLoads = true`).
+     *
+     * Flow: PoTokenBridge.downloadAndRunBotguard() asks Kotlin for the challenge; Kotlin
+     * injects it and calls runBotGuard(); the snapshot yields the BotGuard response and the
+     * webPoSignalOutput array; Kotlin asks YouTube for the integrity token and calls
+     * createPoTokenMinter(); minting is obtainPoToken(identifier) on demand.
+     *
+     * Adapted, not copied: the interface name, the calls back to Kotlin, and the removal of
+     * the console spam are ours. The BotGuard dance itself is Google's.
+     */
+
+    // BotGuard global state.
+    var bgVmFunctions = null;
+    var bgVm = null;
+    var bgProgram = null;
+    var poTokenMinter = null;   // created once during init, reused for every token
+    var webPoSignalOutput = null;
+
+    function loadBotGuard(challengeData) {
+        bgVm = window[challengeData.globalName];
+        bgProgram = challengeData.program;
+        bgVmFunctions = null;
+
+        if (!bgVm)
+            throw new Error('[BotGuardClient]: VM not found in the global object');
+        if (!bgVm.a)
+            throw new Error('[BotGuardClient]: Could not load program');
+
+        var vmFunctionsCallback = function (
+            asyncSnapshotFunction,
+            shutdownFunction,
+            passEventFunction,
+            checkCameraFunction
+        ) {
+            bgVmFunctions = {
+                asyncSnapshotFunction: asyncSnapshotFunction,
+                shutdownFunction: shutdownFunction,
+                passEventFunction: passEventFunction,
+                checkCameraFunction: checkCameraFunction
+            };
+        };
+
+        try {
+            bgVm.a(bgProgram, vmFunctionsCallback, true, undefined, function () {/** no-op */}, [[], []]);
+        } catch (e) {
+            throw new Error('[BotGuardClient]: Failed to execute program: ' + e.message);
+        }
+
+        // The VM populates its callback asynchronously.
+        return new Promise(function (resolve, reject) {
+            var attempts = 0;
+            var maxAttempts = 10000;
+            var checkInterval = setInterval(function () {
+                if (bgVmFunctions && bgVmFunctions.asyncSnapshotFunction) {
+                    clearInterval(checkInterval);
+                    resolve({ vmFunctions: bgVmFunctions, vm: bgVm, program: bgProgram });
+                } else if (attempts >= maxAttempts) {
+                    clearInterval(checkInterval);
+                    reject(new Error('[BotGuardClient]: Timeout waiting for asyncSnapshotFunction'));
+                }
+                attempts++;
+            }, 1);
+        });
+    }
+
+    function snapshot(botguard, args) {
+        return new Promise(function (resolve, reject) {
+            if (!botguard.vmFunctions || !botguard.vmFunctions.asyncSnapshotFunction) {
+                return reject(new Error('[BotGuardClient]: Async snapshot function not found'));
+            }
+            try {
+                botguard.vmFunctions.asyncSnapshotFunction(
+                    function (response) { resolve(response); },
+                    [args.contentBinding, args.signedTimestamp, args.webPoSignalOutput, args.skipPrivacyBuffer]
+                );
+            } catch (e) {
+                reject(new Error('[BotGuardClient]: Snapshot failed: ' + e.message));
+            }
+        });
+    }
+
+    function runBotGuard(challengeData) {
+        var interpreterJavascript = challengeData.interpreterJavascript.privateDoNotAccessOrElseSafeScriptWrappedValue;
+        if (interpreterJavascript) {
+            new Function(interpreterJavascript)();
+        } else {
+            throw new Error('[BotGuardClient]: Could not load VM - no interpreter JavaScript');
+        }
+
+        var signalOutput = [];
+        return loadBotGuard({
+            globalName: challengeData.globalName,
+            program: challengeData.program
+        }).then(function (botguard) {
+            return snapshot(botguard, { webPoSignalOutput: signalOutput });
+        }).then(function (botguardResponse) {
+            return { webPoSignalOutput: signalOutput, botguardResponse: botguardResponse };
+        });
+    }
+
+    /**
+     * Creates the minter exactly once, from the webPoSignalOutput array and the integrity
+     * token (a Uint8Array supplied by Kotlin).
+     */
+    async function createPoTokenMinter(signalOutput, integrityToken) {
+        var getMinter = signalOutput[0];
+        if (!getMinter) throw new Error('PMD:Undefined - webPoSignalOutput[0] is not defined');
+        if (typeof getMinter !== 'function') throw new Error('PMD:NotFunction');
+
+        var mintCallback;
+        var minterResult = getMinter(integrityToken);
+        if (minterResult && typeof minterResult.then === 'function') {
+            mintCallback = await minterResult;
+        } else {
+            mintCallback = minterResult;
+        }
+        if (typeof mintCallback !== 'function') throw new Error('APF:NotFunction');
+
+        poTokenMinter = mintCallback;
+    }
+
+    /**
+     * Mints a token bound to `identifier` (a Uint8Array: a video id or visitor data).
+     * Resolves to a Uint8Array, which Kotlin base64-url encodes.
+     */
+    async function obtainPoToken(identifier) {
+        if (!poTokenMinter) throw new Error('MNT:NotInit');
+        var mintResult = poTokenMinter(identifier);
+        var result = (mintResult && typeof mintResult.then === 'function') ? await mintResult : mintResult;
+        if (!result) throw new Error('YNJ:Undefined');
+        if (!(result instanceof Uint8Array)) throw new Error('ODM:Invalid');
+        return result;
+    }
+
+    // The page is loaded: tell Kotlin, which fetches the challenge and injects it.
+    PoTokenBridge.downloadAndRunBotguard();
+</script></head><body></body></html>

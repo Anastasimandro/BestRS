@@ -11,6 +11,9 @@
 pub mod diagnostics;
 pub mod keystore;
 pub mod platform;
+/// PO tokens (task 18b-ii): the BotGuard minter runs in Kotlin's headless WebView; this is
+/// the one Rust→Kotlin call, made while the resolver builds a signed player request.
+pub mod potoken;
 
 /// The token catalogue (task 08). The file lives in `src/android/` but is declared in
 /// `lib.rs` for the host too, so its tests run in `cargo test`; this re-export keeps the
