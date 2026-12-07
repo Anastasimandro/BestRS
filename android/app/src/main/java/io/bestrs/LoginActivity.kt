@@ -32,8 +32,8 @@ import android.widget.LinearLayout
  *
  * This is Android's replacement for the desktop's `login.rs` child-process WebView (the
  * module matrix's REPLACE verdict): Rust still owns the session, Kotlin only owns the
- * browser. The WebView's jar is cleared on sign-out by [SessionStore], not here (D10's
- * trap: the jar outlives the app's session).
+ * browser. The WebView's jar is cleared on sign-out and again, awaited, before Google is
+ * loaded, by [SessionStore] (D10's trap: the jar outlives the app's session).
  */
 class LoginActivity : Activity() {
     private var webView: WebView? = null
@@ -61,10 +61,6 @@ class LoginActivity : Activity() {
         }
         webView = view
 
-        // D10: a jar left over from an earlier sign-in would recognise the old account
-        // and sign straight back into it instead of offering the account chooser.
-        SessionStore.clearGoogleCookies(this)
-
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(
@@ -75,10 +71,12 @@ class LoginActivity : Activity() {
         )
         setContentView(root)
 
-        view.loadUrl(
-            "https://accounts.google.com/ServiceLogin" +
-                "?ltmpl=music&service=youtube&prompt=select_account" +
-                "&continue=https%3A%2F%2Fmusic.youtube.com%2F",
+        // D10: clear the jar and wait for it. Loading while the removal is still queued
+        // handed the page the old account's cookies on garnet (2026-12-07), so the clear's
+        // completion is what triggers the load.
+        SessionStore.clearGoogleCookies(
+            this,
+            Runnable { if (!isFinishing && !isDestroyed) view.loadUrl(LOGIN_URL) },
         )
     }
 
@@ -133,6 +131,11 @@ class LoginActivity : Activity() {
     }
 
     companion object {
+        private const val LOGIN_URL =
+            "https://accounts.google.com/ServiceLogin" +
+                "?ltmpl=music&service=youtube&prompt=select_account" +
+                "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+
         /**
          * The platform's Chrome mobile UA without the tokens that mark it as a WebView.
          * Google refuses the login when it sees `; wv`/`Version/4.0` (or a desktop string
