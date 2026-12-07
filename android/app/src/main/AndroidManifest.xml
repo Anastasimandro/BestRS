@@ -39,6 +39,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Task 23: the sign-in window. Not exported (only the app opens it), and it
+             keeps the app's theme so the WebView sits on the same background. -->
+        <activity
+            android:name=".LoginActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Serves filesDir/logs to the app the user picks in the share sheet, one
              temporary read grant at a time (task 05). Not exported, so nothing else can
              ask for the log by itself. The authority matches LogSharing.kt. -->

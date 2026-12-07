@@ -69,4 +69,12 @@ object Platform {
             false
         }
     }
+
+    /**
+     * Task 23: opens the sign-in WebView ([LoginActivity]) and says whether it was
+     * started, so Rust can tell "no activity" from "opened". From the Application context,
+     * so it needs a task of its own (see [launch]).
+     */
+    @JvmStatic
+    fun openLogin(context: Context): Boolean = launch(context, Intent(context, LoginActivity::class.java))
 }

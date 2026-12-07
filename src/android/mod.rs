@@ -26,3 +26,6 @@ pub use crate::android_images as images;
 /// The Android settings (task 17): the persisted choices and the one file they live in,
 /// declared in `lib.rs` for the host too so its tests run in the normal suite.
 pub use crate::android_settings as settings;
+/// The Android sign-in routing (task 23): pure Rust, declared in `lib.rs` for the host
+/// too so its test runs in the normal suite; the cdylib holds the JNI method.
+pub use crate::android_login as login;

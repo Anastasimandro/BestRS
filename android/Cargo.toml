@@ -29,6 +29,11 @@ slint = { version = "1.19.1", default-features = false, features = [
 # so this crate does not depend on ndk-context directly. Logging lives in the shared
 # library (src/android/diagnostics.rs) from task 05 on, so android_logger is not here.
 log = "0.4"
+# Task 23: the sign-in JNI method (`Java_io_bestrs_LoginBridge_nativeCookie`) declared by
+# Kotlin's LoginBridge. Already in the Android graph (the shared library's
+# src/android/platform.rs uses it); naming it here only records that the cdylib calls it
+# too, so no new crate enters the graph.
+jni = "0.22"
 
 [build-dependencies]
 slint-build = "1.19.1"

@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">BestRS</string>
+    <!-- Task 23: the sign-in Activity's manual fallback (D10). -->
+    <string name="login_paste_cookie">Paste cookies by hand</string>
+    <string name="login_cookie_hint">SID=…; HSID=…; SSID=…; SAPISID=…</string>
 </resources>

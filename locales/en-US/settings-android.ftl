@@ -18,6 +18,7 @@ android-settings-not-signed-in = Not signed in
 android-settings-account-signed-in-desc = Your home feed, library and likes come from this account.
 android-settings-account-signed-out-desc = Sign in to get your home feed, library and likes. The app works without an account.
 android-settings-sign-in = Sign in
+android-settings-sign-out = Sign out
 
 ## Playback
 

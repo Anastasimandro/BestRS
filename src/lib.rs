@@ -48,6 +48,13 @@ pub mod android_settings;
 #[cfg(any(target_os = "android", test))]
 #[path = "android/images.rs"]
 pub mod android_images;
+/// The Android sign-in (task 23): the WebView captures the youtube.com cookies and this
+/// routes them to the one sign-in path the desktop uses (`Req::SetCookie`). Pure Rust —
+/// a request sink set once at startup — so the host compiles it and its test runs in the
+/// normal suite; only the JNI method that calls it lives in the cdylib.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/login.rs"]
+pub mod android_login;
 mod hls;
 mod proxy;
 #[cfg(not(target_os = "android"))]

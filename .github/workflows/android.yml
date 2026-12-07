@@ -3,6 +3,11 @@ name: Android
 # Task 00's toolchain gate: one workflow that turns the Rust cdylib into a debug APK.
 # The desktop jobs in tests.yml and release.yml are deliberately untouched.
 on:
+  # Task 23 (2026-12-07): every push builds, not only pull requests, so a session can
+  # "send it to compile" without opening one. Same path filter as the PR trigger.
+  push:
+    paths: ["src/**", "android/**", "ui/android/**", "assets/**", "locales/**",
+            "Cargo.toml", "Cargo.lock", "build.rs", ".github/workflows/android.yml"]
   pull_request:
     paths: ["src/**", "android/**", "ui/android/**", "assets/**", "locales/**",
             "Cargo.toml", "Cargo.lock", "build.rs", ".github/workflows/android.yml"]

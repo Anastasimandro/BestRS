@@ -16,6 +16,28 @@ use std::time::Duration;
 
 use slint::{ModelRc, SharedString, VecModel};
 
+/// Task 23: the sign-in WebView (`LoginActivity`) hands the captured youtube.com cookies
+/// here, read off the WebView's own jar. Kotlin sends the cookie header only; the backend
+/// validates it and reads the account identity itself (`ytmapi::session_from_cookie`), so
+/// this is a state event like the playback ones — not a query, and never per frame (02 §4,
+/// §9). Declared as an instance native method on the Kotlin `object LoginBridge`
+/// (`@JvmStatic` is deliberately not used: a Kotlin `object`'s native members are instance
+/// methods, so the second argument is the receiver, a `JObject`).
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_LoginBridge_nativeCookie<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+    cookie: jni::objects::JString<'caller>,
+) {
+    unowned
+        .with_env(|env| -> jni::errors::Result<()> {
+            let cookie = cookie.mutf8_chars(env)?.to_string();
+            ytm_rs::android::login::on_cookie(cookie);
+            Ok(())
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     // Logs first, so that everything below reaches logcat under the `bestrs` tag
@@ -63,6 +85,14 @@ fn android_main(app: slint::android::AndroidApp) {
             // (`adb logcat -s bestrs`). Debug builds only, never in release.
             #[cfg(debug_assertions)]
             ytm_rs::android::platform::network_self_check(&backend);
+            // Task 23: route the sign-in WebView's captured cookie into this backend.
+            // The WebView runs in a separate Activity; when it finishes, its JNI callback
+            // sends `Req::SetCookie` through this clone, which the controller drains on the
+            // next frame. Not per frame: it runs once per sign-in.
+            ytm_rs::android::login::install(std::sync::Arc::new({
+                let backend = backend.clone();
+                move |req| backend.request(req)
+            }));
             let images = Rc::new(ytm_rs::android::images::ImagePipeline::new(&backend));
             let controller =
                 Rc::new(ytm_rs::android::controller::Controller::new(backend, responses));
@@ -850,8 +880,15 @@ fn android_main(app: slint::android::AndroidApp) {
             }
         });
     }
+    // Task 23: sign in opens the WebView Activity; sign out clears that WebView's Google
+    // cookies (D10's trap) and forgets the session through the same `Req::Logout` the
+    // desktop uses. The account line follows `Resp::LoggedIn` through `publish_settings`.
     window.global::<Settings>().on_sign_in(|| {
-        log::info!("android controller: sign in tapped; the login activity is task 23");
+        ytm_rs::android::platform::open_login();
+    });
+    window.global::<Settings>().on_sign_out(|| {
+        ytm_rs::android::platform::clear_login_cookies();
+        ytm_rs::android::login::on_sign_out();
     });
     {
         // The Library's gear opens Settings (task 17). The battery state is refreshed on
@@ -1045,6 +1082,7 @@ fn apply_settings_labels(window: &MainWindow) {
     g.set_done_label(labels.done.into());
     g.set_account_label(labels.account.into());
     g.set_sign_in_label(labels.sign_in.into());
+    g.set_sign_out_label(labels.sign_out.into());
     g.set_playback_label(labels.playback.into());
     g.set_quality_label(labels.quality.into());
     g.set_downloads_label(labels.downloads.into());

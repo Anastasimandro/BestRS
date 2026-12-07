@@ -43,6 +43,7 @@ export global Settings {
     in property <string> account-status;
     in property <string> account-detail;
     in property <string> sign-in-label;
+    in property <string> sign-out-label;
 
     // Sections
     in property <string> playback-label;
@@ -85,6 +86,7 @@ export global Settings {
     callback select-theme(int);
     callback open-battery();
     callback sign-in();
+    callback sign-out();
 }
 
 // A section heading: "Playback", "Appearance" (07 §1's hierarchy). A layout, so its
@@ -404,6 +406,13 @@ export component SettingsPage inherits Rectangle {
                     accent: true;
                     clicked => {
                         Settings.sign-in();
+                    }
+                }
+
+                if Settings.signed-in: TextButton {
+                    label: Settings.sign-out-label;
+                    clicked => {
+                        Settings.sign-out();
                     }
                 }
             }

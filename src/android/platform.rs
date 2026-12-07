@@ -647,6 +647,56 @@ pub fn open_battery_settings() -> bool {
     }
 }
 
+/// Task 23: opens the sign-in WebView (`LoginActivity`), from the Application context, so
+/// it needs a task of its own like the battery screens. Returns whether an activity took
+/// the intent. Called from a tap, never per frame (02 §4).
+pub fn open_login() -> bool {
+    let opened = with_app(|env, app| {
+        let result = env.call_static_method(
+            jni::jni_str!("io/bestrs/Platform"),
+            jni::jni_str!("openLogin"),
+            jni::jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::from(app)],
+        )?;
+        result.z()
+    });
+    match opened {
+        Ok(true) => {
+            log::info!("login: the sign-in window is opening");
+            true
+        }
+        Ok(false) => {
+            log::warn!("login: no activity took the sign-in intent");
+            false
+        }
+        Err(e) => {
+            log::error!("login: couldn't open the sign-in window: {e:#}");
+            false
+        }
+    }
+}
+
+/// Task 23: clears the sign-in WebView's Google cookies (D10's trap). The WebView's jar is
+/// separate from the app's session; a stale one would send the next sign-in straight back
+/// into the account just signed out of. Kotlin owns the jar, so this only asks it to
+/// forget Google's cookies, best effort: a phone with no WebView provider is a reason for
+/// the next sign-in to be less convenient, not for signing out to fail. Called from a tap,
+/// never per frame (02 §4).
+pub fn clear_login_cookies() {
+    let cleared = with_app(|env, app| -> Result<(), jni::errors::Error> {
+        env.call_static_method(
+            jni::jni_str!("io/bestrs/SessionStore"),
+            jni::jni_str!("clearGoogleCookies"),
+            jni::jni_sig!("(Landroid/content/Context;)V"),
+            &[JValue::from(app)],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = cleared {
+        log::warn!("login: couldn't clear the browser cookies: {e:#}");
+    }
+}
+
 /// The UI configuration the tokens need (task 08): whether the system is in night mode
 /// and the user's text scale, read once over JNI at startup like the folders (02 §5).
 /// No JNI per frame and no read per theme switch (02 §4): the mode is the one the
