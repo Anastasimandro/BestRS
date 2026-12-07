@@ -43,12 +43,6 @@ import java.util.concurrent.TimeUnit
 object PoToken {
     private const val TAG = "bestrs"
 
-    // The WAA/BotGuard public API key and request key, as BgUtils and BitChord use them.
-    private const val GOOGLE_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
-    private const val REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
-    private const val CREATE_URL = "https://www.youtube.com/api/jnn/v1/Create"
-    private const val GENERATE_IT_URL = "https://www.youtube.com/api/jnn/v1/GenerateIT"
-
     // Desktop Chrome UA: BotGuard expects a real browser's string, not the WebView's.
     internal const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -206,7 +200,7 @@ class PoTokenMinter(context: Context) {
             val body = JSONArray().put(REQUEST_KEY).put(botguardResponse).toString()
             val (integrityTokenU8, ttlSeconds) = parseIntegrityToken(post(GENERATE_IT_URL, body))
             // Leave a 10-minute margin before the integrity token expires.
-            expiryMs = System.currentTimeMillis() + ttlSeconds.coerceAtLeast(0) * 1000L - 600_000L
+            expiryMs = System.currentTimeMillis() + ttlSeconds.coerceAtLeast(0L) * 1000L - 600_000L
             eval(
                 "try { createPoTokenMinter(webPoSignalOutput, $integrityTokenU8).then(function(){ " +
                     "PoTokenBridge.onMinterCreated(); }, " +
