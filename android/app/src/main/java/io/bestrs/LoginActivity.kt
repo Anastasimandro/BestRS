@@ -18,12 +18,17 @@ import android.widget.LinearLayout
 /**
  * Task 23: the sign-in window.
  *
- * A WebView with a desktop user agent (the web sign-in treats a mobile UA differently),
- * pointed at YouTube Music through Google's sign-in. When a signed-in page lands, the
- * youtube.com cookie header is read off the WebView's jar and handed to Rust
- * (`LoginBridge.nativeCookie`), which validates it and saves the session through the same
- * path the desktop uses. A manual fallback — the `Cookie` header pasted by hand — covers a
- * phone with no usable WebView (D10).
+ * A WebView pointed at YouTube Music through Google's sign-in, with the WebView markers
+ * stripped from its user agent. When a signed-in page lands, the youtube.com cookie header
+ * is read off the WebView's jar and handed to Rust (`LoginBridge.nativeCookie`), which
+ * validates it and saves the session through the same path the desktop uses. A manual
+ * fallback — the `Cookie` header pasted by hand — covers a phone with no usable WebView
+ * (D10).
+ *
+ * The user agent is not cosmetic: with its default `; wv`/`Version/4.0` markers, or with a
+ * made-up desktop string, Google answers "el navegador o la aplicación no es seguro" after
+ * the password. BitChord's `TvSignIn.kt` documents the same wall and the way through:
+ * keep the device's real Chrome mobile UA and strip only the two WebView tokens.
  *
  * This is Android's replacement for the desktop's `login.rs` child-process WebView (the
  * module matrix's REPLACE verdict): Rust still owns the session, Kotlin only owns the
@@ -39,8 +44,13 @@ class LoginActivity : Activity() {
         val view = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            // The same desktop UA the app's own web requests use (`webmusic::UA`).
-            settings.userAgentString = DESKTOP_UA
+            // Google recognises a WebView by the `; wv` and `Version/4.0` tokens and
+            // refuses the password step as "not secure". Strip those two and keep the
+            // device's real Chrome version, which is what Google's page accepts.
+            settings.userAgentString = browserUserAgent(settings.userAgentString)
+            clearCache(true)
+            clearHistory()
+            clearFormData()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
@@ -50,6 +60,10 @@ class LoginActivity : Activity() {
             webChromeClient = WebChromeClient()
         }
         webView = view
+
+        // D10: a jar left over from an earlier sign-in would recognise the old account
+        // and sign straight back into it instead of offering the account chooser.
+        SessionStore.clearGoogleCookies(this)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -61,13 +75,20 @@ class LoginActivity : Activity() {
         )
         setContentView(root)
 
-        view.loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https://music.youtube.com/")
+        view.loadUrl(
+            "https://accounts.google.com/ServiceLogin" +
+                "?ltmpl=music&service=youtube&prompt=select_account" +
+                "&continue=https%3A%2F%2Fmusic.youtube.com%2F",
+        )
     }
 
     /** Reads the signed-in cookies off the WebView's jar and hands them to Rust. */
     private fun capture() {
         val cookie = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: return
         if (!looksSignedIn(cookie)) return
+        // The activity is about to finish; flushed here so the jar is on disk for the
+        // next sign-in rather than written after the window is gone (BitChord's note).
+        CookieManager.getInstance().flush()
         Log.i("bestrs", "login: the sign-in window has a session")
         LoginBridge.nativeCookie(cookie)
         finish()
@@ -89,8 +110,13 @@ class LoginActivity : Activity() {
             .setTitle(getString(R.string.login_paste_cookie))
             .setView(input)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                LoginBridge.nativeCookie(input.text?.toString())
-                finish()
+                // Blank means "never mind": call nothing rather than hand Rust a null
+                // string, which its JNI entry point would reject as an exception.
+                val cookie = input.text?.toString()?.trim()
+                if (!cookie.isNullOrEmpty()) {
+                    LoginBridge.nativeCookie(cookie)
+                    finish()
+                }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -107,7 +133,24 @@ class LoginActivity : Activity() {
     }
 
     companion object {
-        private const val DESKTOP_UA =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+        /**
+         * The platform's Chrome mobile UA without the tokens that mark it as a WebView.
+         * Google refuses the login when it sees `; wv`/`Version/4.0` (or a desktop string
+         * that does not match the device); with them gone the page treats this as Chrome.
+         * Editing the platform string, rather than substituting a constant, keeps the real
+         * device and Chrome version in it.
+         */
+        private fun browserUserAgent(platform: String?): String {
+            val cleaned = platform
+                ?.replace("; wv", "")
+                ?.replace(Regex("Version/[0-9.]+"), "")
+                ?.replace("  ", " ")
+                ?.trim()
+            return cleaned?.takeIf { it.contains("Chrome/") } ?: FALLBACK_UA
+        }
+
+        private const val FALLBACK_UA =
+            "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/140.0.0.0 Mobile Safari/537.36"
     }
 }

@@ -3,6 +3,7 @@ package io.bestrs
 import android.content.Context
 import android.util.Log
 import android.webkit.CookieManager
+import android.webkit.WebStorage
 
 /**
  * Task 23: the sign-in WebView's own cookie jar.
@@ -54,10 +55,17 @@ object SessionStore {
                 manager.setCookie(origin, "$expired; Path=/")
                 manager.setCookie(origin, "$expired; Path=/; Domain=$host")
                 manager.setCookie(origin, "$expired; Path=/; Domain=.$host")
+                manager.setCookie(origin, "$expired; Path=/accounts")
+                manager.setCookie(origin, "$expired; Path=/ServiceLogin")
                 cleared++
             }
         }
-        runCatching { manager.flush() }
+        runCatching {
+            // The login flow also keeps state in localStorage; drop it with the cookies.
+            val storage = WebStorage.getInstance()
+            GOOGLE_ORIGINS.forEach { storage.deleteOrigin(it) }
+            manager.flush()
+        }
         Log.d(TAG, "login: cleared $cleared browser cookies for Google")
     }
 }
