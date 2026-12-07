@@ -71,10 +71,20 @@ fn android_main(app: slint::android::AndroidApp) {
     // only one runs at a time. The check removes the marker itself, so it runs once.
     #[cfg(debug_assertions)]
     let stream_self_check = ytm_rs::android::platform::stream_self_check_requested();
+    // Task 18b: the same marker idea for the Rust QuickJS solver; it needs the backend,
+    // so it runs below. Neither probe wants the task 06 tone at the same time.
+    #[cfg(debug_assertions)]
+    let jsc_self_check = ytm_rs::android::platform::jsc_self_check_requested();
     #[cfg(debug_assertions)]
     if stream_self_check {
         log::info!("stream self-check: asked for by files/stream-self-check; skipping the task 06 tone");
-    } else {
+    }
+    #[cfg(debug_assertions)]
+    if jsc_self_check {
+        log::info!("jsc self-check: asked for by files/jsc-self-check; skipping the task 06 tone");
+    }
+    #[cfg(debug_assertions)]
+    if !stream_self_check && !jsc_self_check {
         ytm_rs::android::platform::audio_self_check(_audio);
     }
 
@@ -94,6 +104,11 @@ fn android_main(app: slint::android::AndroidApp) {
             #[cfg(debug_assertions)]
             if stream_self_check {
                 ytm_rs::android::platform::stream_self_check(&backend, _audio);
+            }
+            // Task 18b: the solver probe, once the backend that owns it exists.
+            #[cfg(debug_assertions)]
+            if jsc_self_check {
+                ytm_rs::android::platform::jsc_self_check(&backend);
             }
             // Only when `adb shell run-as io.bestrs touch files/network-self-check` asked:
             // one Home request through the real wait-and-retry path, from start to end

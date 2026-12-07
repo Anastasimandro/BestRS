@@ -443,6 +443,28 @@ pub fn stream_self_check(backend: &Backend, audio: &AudioHandle) {
     }
 }
 
+// --- Signed-in solver self-check (task 18b) ---
+
+/// Whether the next launch should prove the Rust QuickJS solver on the phone.
+/// `adb shell run-as io.bestrs touch files/jsc-self-check` asks for it, once: the marker
+/// is removed when the check starts. Debug builds only.
+#[cfg(debug_assertions)]
+pub fn jsc_self_check_requested() -> bool {
+    data_dir().join("jsc-self-check").exists()
+}
+
+/// Debug builds only: the solver proof behind the signed-in player and the account's
+/// history (`Backend::jsc_self_check` does the work; this only consumes the marker).
+#[cfg(debug_assertions)]
+pub fn jsc_self_check(backend: &Backend) {
+    let marker = data_dir().join("jsc-self-check");
+    if !marker.exists() {
+        return;
+    }
+    let _ = std::fs::remove_file(&marker);
+    backend.jsc_self_check();
+}
+
 // --- Awake: the wake lock the playing state holds (02 §7) ---
 
 /// The wake lock, as a global reference so it survives between state changes: created

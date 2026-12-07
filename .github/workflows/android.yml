@@ -73,7 +73,13 @@ jobs:
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev
+          sudo apt-get install -y libssl-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev libclang-dev
+          # Task 18b: rquickjs compiles QuickJS with the NDK, but generates its Android
+          # bindings with bindgen at build time, and bindgen needs libclang. The C
+          # compiler is still the NDK's (CC_aarch64_linux_android, below).
+          clang_lib=$(find /usr/lib -name 'libclang.so' | head -n1)
+          [ -n "$clang_lib" ] || clang_lib=$(find /usr/lib -name 'libclang-*.so*' | head -n1)
+          echo "LIBCLANG_PATH=$(dirname "$clang_lib")" >> "$GITHUB_ENV"
 
       # No `cargo fmt --check`: the repo predates rustfmt (no rustfmt.toml; the desktop's
       # own workflow runs clippy and tests only), and adopting rustfmt now would rewrite

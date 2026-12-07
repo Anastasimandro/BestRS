@@ -1113,6 +1113,49 @@ impl Backend {
         });
     }
 
+    /// Debug builds only (every CI artifact is one): proves the Rust QuickJS solver on
+    /// the phone — the piece the signed-in player and the account's play history need.
+    /// It prepares the current player (the ~5 s step, once per player version), loads
+    /// the preprocessed solver into QuickJS and, when signed in, resolves a track through
+    /// `webmusic` and reports its play, which is the same call that writes the account's
+    /// history entry. `android::platform::jsc_self_check` runs it from a marker.
+    #[cfg(all(target_os = "android", debug_assertions))]
+    pub fn jsc_self_check(&self) {
+        const TRACK: &str = "zuO2fClon98";
+        let this = self.clone();
+        self.rt.spawn(async move {
+            let t0 = std::time::Instant::now();
+            let http = this.http();
+            let player = match this.jsc.player(&http).await {
+                Ok(p) => p,
+                Err(e) => {
+                    log::warn!("jsc self-check: no player prepared: {e:#}");
+                    return;
+                }
+            };
+            log::info!("jsc self-check: player {} prepared in {:?}, sts {}", player.id, t0.elapsed(), player.sts);
+            match this.jsc.warm(&http).await {
+                Ok(()) => log::info!("jsc self-check: QuickJS loaded the preprocessed solver"),
+                Err(e) => log::warn!("jsc self-check: loading the solver failed: {e:#}"),
+            }
+            let Some(session) = this.api.account() else {
+                log::info!("jsc self-check: signed out; sign in to prove the signed resolver and the history report");
+                return;
+            };
+            match session.audio_stream(&http, &this.jsc, TRACK, true).await {
+                Ok(crate::webmusic::Audio::YouTube(s)) => {
+                    log::info!("jsc self-check: signed stream for {TRACK}: {} bytes, challenges solved", s.size)
+                }
+                Ok(crate::webmusic::Audio::Feed(f)) => log::info!("jsc self-check: signed feed for {TRACK}: {} ms", f.duration_ms),
+                Err(e) => log::warn!("jsc self-check: signed resolver failed for {TRACK}: {e:#}"),
+            }
+            match crate::ytm::report_play(this.api.as_ref(), TRACK, Some(player.sts)).await {
+                Ok(_) => log::info!("jsc self-check: reported a play of {TRACK} to the account's history"),
+                Err(e) => log::warn!("jsc self-check: history report failed for {TRACK}: {e:#}"),
+            }
+        });
+    }
+
     pub fn spawn<F: Future<Output = ()> + Send + 'static>(&self, f: F) {
         self.rt.spawn(f);
     }

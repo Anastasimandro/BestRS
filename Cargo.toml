@@ -142,6 +142,11 @@ ndk-context = "0.1"
 # logcat, the console half of the diagnostics log (src/android/diagnostics.rs). Also
 # already in the Android graph; task 05 moved the edge here, where the logger lives.
 android_logger = "0.15"
+# The player's JavaScript (jsc.rs): the same QuickJS solver the desktop runs. The NDK
+# compiles QuickJS; bindgen generates its bindings (rquickjs ships none for Android),
+# so the build needs LIBCLANG_PATH — CI points it at the runner's libclang (task 18b).
+# Keep the desktop edge without `bindgen`: it has bundled bindings and must not.
+rquickjs = { version = "0.14.0", features = ["bindgen"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
