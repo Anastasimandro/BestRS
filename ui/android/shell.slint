@@ -3,6 +3,7 @@ import { Nav, TabRootPlaceholder, PushedPagePlaceholder } from "nav.slint";
 import { TabBar } from "components/tab-bar.slint";
 import { MiniPlayer } from "components/mini-player.slint";
 import { Player, NowPlaying } from "player.slint";
+import { Lyrics, LyricsScreen } from "lyrics.slint";
 import { ComponentGallery } from "components/gallery.slint";
 import { ComponentState } from "components/types.slint";
 import { Home, HomePage, TrackListPage } from "home.slint";
@@ -95,7 +96,12 @@ export component Shell inherits FocusScope {
                 return accept;
             }
             // Now Playing (task 20) takes Back first: it dismisses the queue sheet, then
-            // the overlay, before the tab's page stack is touched.
+            // the overlay, before the tab's page stack is touched. Task 21's lyrics screen
+            // sits above it and takes Back before either.
+            if (Lyrics.open) {
+                root.back-overlay = true;
+                return accept;
+            }
             if (Player.now-open) {
                 root.back-overlay = true;
                 return accept;
@@ -117,7 +123,9 @@ export component Shell inherits FocusScope {
         if (e.text == Key.Back) {
             if (root.back-overlay) {
                 root.back-overlay = false;
-                if (Player.queue-open) {
+                if (Lyrics.open) {
+                    Lyrics.close();
+                } else if (Player.queue-open) {
                     Player.close-queue();
                 } else {
                     Player.close-now();
@@ -313,5 +321,20 @@ export component Shell inherits FocusScope {
         height: parent.height;
         safe-top: root.safe-top;
         safe-bottom: root.safe-bottom;
+    }
+
+    // Task 21: the lyrics screen, above Now Playing, drawn last so it is on top of it.
+    // It reuses the track's precomputed blur as its backdrop (07 §3.4) and takes the
+    // insets, like the rest of the shell (10 §9).
+    if Lyrics.open: LyricsScreen {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        safe-top: root.safe-top;
+        safe-bottom: root.safe-bottom;
+        safe-left: root.safe-left;
+        safe-right: root.safe-right;
+        backdrop: Player.background;
     }
 }

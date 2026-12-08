@@ -261,6 +261,8 @@ fn android_main(app: slint::android::AndroidApp) {
     // sheet). Read once, like every other page's labels; the live state is published by
     // `publish_player`.
     apply_player_labels(&window);
+    // Task 21: the lyrics screen's fixed strings and the Now Playing button that opens it.
+    apply_lyrics_labels(&window);
 
     // Task 11's Home strings. The feed's own titles come from YouTube Music; these are
     // the app's words for the retry, the empty state and the debug stress probe.
@@ -1033,6 +1035,34 @@ fn android_main(app: slint::android::AndroidApp) {
         }
     }
 
+    // Task 21: the lyrics screen. The button lives on Now Playing; opening asks the
+    // controller for the current track's words and publishes the panel at once. Closing
+    // keeps them, so reopening the same song is instant.
+    if let Some(controller) = controller.as_ref() {
+        {
+            let (controller, weak) = (controller.clone(), window.as_weak());
+            window.global::<Player>().on_open_lyrics(move || {
+                controller.set_lyrics_open(true);
+                if let Some(window) = weak.upgrade() {
+                    publish_lyrics_model(&window, &controller);
+                    publish_lyrics_clock(&window, &controller);
+                }
+            });
+        }
+        {
+            let (controller, weak) = (controller.clone(), window.as_weak());
+            window.global::<Lyrics>().on_close(move || {
+                controller.set_lyrics_open(false);
+                if let Some(window) = weak.upgrade() {
+                    publish_lyrics_clock(&window, &controller);
+                }
+            });
+        }
+        window.global::<Lyrics>().on_seek_ms(move |ms| {
+            controller.seek_to_ms(ms.max(0) as u64);
+        });
+    }
+
     // Task 17: the Settings page. The live copy is the `settings` Rc above; a change is
     // saved at once and a theme or mode change re-applies the Palette in the same tap
     // (07 §7.3). The account and battery state are republished with it.
@@ -1182,7 +1212,13 @@ fn android_main(app: slint::android::AndroidApp) {
         // whether Now Playing and the queue sheet are open.
         let now_state = now_open.clone();
         let queue_state = queue_open.clone();
-        let timer = slint::Timer::default();
+        let timer = Rc::new(slint::Timer::default());
+        // Task 21: the lyrics screen publishes its clock every tick, but rebuilds its
+        // line model only when the source changes; this remembers the last generation.
+        // While it is open and the song is playing the tick runs at ~125 Hz so the
+        // karaoke sweep flows instead of stepping at the UI's idle 30 Hz.
+        let mut lyrics_generation = u64::MAX;
+        let ticker = timer.clone();
         // Artwork arrives in bursts (six downloads at a time). Republishing the Home
         // model per picture would replace the shelves under the finger, so a burst is
         // coalesced: the page is rewritten once it has been quiet for 250 ms. A new
@@ -1193,6 +1229,7 @@ fn android_main(app: slint::android::AndroidApp) {
             let drained = controller.drain();
             // The search box's debounce is a deadline in the controller, not a second
             // timer: this same tick sends its `Req::Suggest` once the pause has passed.
+            // From task 21 it also keeps the open lyrics panel's clock moving.
             let ticked = controller.tick();
             let changed = drained || ticked;
             if images.take_dirty() {
@@ -1222,6 +1259,21 @@ fn android_main(app: slint::android::AndroidApp) {
                 if now_state.get() && (changed || artwork_ready) {
                     publish_player_queue(&window, &controller, &images);
                 }
+                // Task 21: the lyrics clock every tick; its model only when the source
+                // actually changed (a new track or a new answer), never per frame.
+                let generation = controller.lyrics_generation();
+                if generation != lyrics_generation {
+                    lyrics_generation = generation;
+                    publish_lyrics_model(&window, &controller);
+                }
+                publish_lyrics_clock(&window, &controller);
+            }
+            // Idle at the bridge's 30 Hz; the lyrics screen asks for the panel rate
+            // while it animates (07 §4.3), which is what makes the word lighting smooth.
+            let clock = controller.lyrics_clock();
+            let wanted = if clock.open && clock.playing { Duration::from_millis(8) } else { Duration::from_millis(33) };
+            if ticker.interval() != wanted {
+                ticker.set_interval(wanted);
             }
         });
         Some(timer)
@@ -1461,6 +1513,20 @@ fn apply_player_labels(window: &MainWindow) {
     p.set_move_down_label(labels.move_down.into());
 }
 
+/// Task 21: the lyrics screen's fixed strings, through `tr!` in the shared library, and
+/// the "Lyrics" label of the Now Playing button that opens it.
+fn apply_lyrics_labels(window: &MainWindow) {
+    let labels = ytm_rs::android::controller::lyrics_labels();
+    let g = window.global::<Lyrics>();
+    g.set_empty_label(labels.empty.into());
+    g.set_loading_label(labels.loading.into());
+    g.set_unsynced_label(labels.unsynced.into());
+    g.set_fullscreen_label(labels.fullscreen.into());
+    g.set_exit_fullscreen_label(labels.exit_fullscreen.into());
+    g.set_close_label(labels.close.into());
+    window.global::<Player>().set_lyrics_label(labels.button.into());
+}
+
 /// Task 20: writes the player's live state into the `Player` global — the mini player's
 /// four values, the Now Playing cover and background, and the seek bar. The cover and the
 /// background come from the image pipeline; the background is the 64×64 precomputed blur
@@ -1516,6 +1582,56 @@ fn publish_player_queue(
         })
         .collect();
     window.global::<Player>().set_queue(ModelRc::new(VecModel::from(rows)));
+}
+
+/// Task 21: rebuilds the lyrics model from the controller. Called only when the source
+/// changes (a new track or a new answer), never every frame: a long song's lines would
+/// otherwise be cloned and re-serialised on every tick.
+fn publish_lyrics_model(window: &MainWindow, controller: &ytm_rs::android::controller::Controller) {
+    let view = controller.lyrics();
+    let g = window.global::<Lyrics>();
+    g.set_synced(view.synced);
+    g.set_word_synced(view.word_synced);
+    g.set_source_label(view.source_label.as_str().into());
+    g.set_sync_label(view.sync_label.as_str().into());
+    g.set_plain(view.plain.as_str().into());
+    let lines: Vec<LyricLine> = view
+        .lines
+        .iter()
+        .map(|line| LyricLine {
+            text: line.text.as_str().into(),
+            translation: line.translation.as_str().into(),
+            roman: line.roman.as_str().into(),
+            start_ms: line.start_ms as i32,
+            end_ms: line.end_ms as i32,
+            instrumental: line.instrumental,
+            agent: line.agent.as_str().into(),
+            words: ModelRc::new(VecModel::from(
+                line.words
+                    .iter()
+                    .map(|word| LyricWord {
+                        text: word.text.as_str().into(),
+                        start_ms: word.start_ms as i32,
+                        end_ms: word.end_ms as i32,
+                        bg: word.bg,
+                    })
+                    .collect::<Vec<_>>(),
+            )),
+        })
+        .collect();
+    g.set_lines(ModelRc::new(VecModel::from(lines)));
+}
+
+/// Task 21: the lyrics panel's live state, small and cheap enough to publish every tick —
+/// opening/loading, the smoothed clock and the active line.
+fn publish_lyrics_clock(window: &MainWindow, controller: &ytm_rs::android::controller::Controller) {
+    let clock = controller.lyrics_clock();
+    let g = window.global::<Lyrics>();
+    g.set_open(clock.open);
+    g.set_loading(clock.loading);
+    g.set_error(clock.error.unwrap_or_default().into());
+    g.set_position_ms(clock.position_ms as i32);
+    g.set_active(clock.active);
 }
 
 /// Writes the controller's Home view into the `Home` global (task 11). Each card and row

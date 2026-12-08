@@ -258,6 +258,25 @@ export component Glyph inherits Rectangle {
         stroke: root.tint; stroke-width: 2px;
         width: 24px; height: 24px;
     }
+    // 18: lyrics — three centred bars, like a caption block (task 21).
+    if root.kind == 18: Rectangle {
+        x: 4px; y: 6px;
+        width: 16px; height: 2px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    if root.kind == 18: Rectangle {
+        x: 7px; y: 11px;
+        width: 10px; height: 2px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    if root.kind == 18: Rectangle {
+        x: 5px; y: 16px;
+        width: 14px; height: 2px;
+        border-radius: 1px;
+        background: root.tint;
+    }
 }
 
 // A 48 dp square button with a glyph. 07 §10: the target is never smaller than this.

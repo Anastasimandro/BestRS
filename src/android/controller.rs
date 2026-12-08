@@ -9,12 +9,14 @@
 //! It will grow into the full bridge with task 11, when `Req`/`Resp` arrives.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use crossbeam_channel::Receiver;
 
 use crate::android_playback::{Playback, PlaybackView, QueueItemView};
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Collection, Library, Req, Resp, SearchResults};
+use crate::lyrics::{Line, LyricsSet, Provider, Sync};
 use crate::model::{Card, Shelf, ShelfKind, Target, Thumb, Track};
 
 /// The four tabs of the shell, in tab-bar order (R5: Home, Explore/Moods, Search,
@@ -2161,6 +2163,370 @@ pub fn player_labels() -> PlayerLabels {
     }
 }
 
+// ------------------------------------------------------------------- Lyrics (task 21)
+
+/// One word of a word/syllable-synced line, in the shape the karaoke delegate binds. The
+/// timings are already the source's own (milliseconds into the song); the page only
+/// compares them with the smoothed clock, so a frame needs no Rust work per word.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LyricWordView {
+    pub text: String,
+    /// The word's start, milliseconds into the song.
+    pub start_ms: u64,
+    /// The word's end, milliseconds into the song (`>= start`).
+    pub end_ms: u64,
+    /// Background vocals: drawn quieter than the lead, as the desktop does.
+    pub bg: bool,
+}
+
+/// One line of the lyrics, in the shape the delegate binds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LyricLineView {
+    pub text: String,
+    /// A translation shipped with the source, when there is one; empty otherwise.
+    pub translation: String,
+    /// A romanization shipped with the source, when there is one; empty otherwise.
+    pub roman: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// A gap nobody sings over: the page draws the instrumental mark, not the text.
+    pub instrumental: bool,
+    /// The singer (`v1`, `v2`…) for multi-singer lyrics; empty for one voice.
+    pub agent: String,
+    /// The words, for word/syllable-synced lines; empty for line-synced and plain.
+    pub words: Vec<LyricWordView>,
+}
+
+/// The lyrics screen's data, in the shape the `.slint` side binds. Built when the source
+/// changes (once per track), never per frame: the clock and the active line are separate
+/// ([`LyricsClockView`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LyricsView {
+    /// The source's timing: `false` is plain (unsynced) and the page shows `plain`.
+    pub synced: bool,
+    pub word_synced: bool,
+    /// "Lyrics source: Unison", already through `tr!`.
+    pub source_label: String,
+    /// "Word synced" / "Line synced" / "Not synced", already through `tr!`.
+    pub sync_label: String,
+    /// The words of an unsynced source, one per line.
+    pub plain: String,
+    pub lines: Vec<LyricLineView>,
+}
+
+/// The lyrics screen's live state: opening/loading, the smoothed clock and the line it is
+/// on. Small enough to publish every frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LyricsClockView {
+    pub open: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// The smoothed song position, milliseconds.
+    pub position_ms: u64,
+    /// The active line index, `-1` before the first line starts.
+    pub active: i32,
+    pub playing: bool,
+}
+
+/// The lyrics screen's fixed strings, through `tr!` like every other label the app shows.
+pub struct LyricsLabels {
+    pub empty: &'static str,
+    pub loading: &'static str,
+    pub unsynced: &'static str,
+    pub fullscreen: &'static str,
+    pub exit_fullscreen: &'static str,
+    pub close: &'static str,
+    /// The Now Playing button that opens the screen ("Lyrics").
+    pub button: &'static str,
+}
+
+pub fn lyrics_labels() -> LyricsLabels {
+    LyricsLabels {
+        empty: crate::tr!("player-no-lyrics"),
+        loading: crate::tr!("player-loading-lyrics"),
+        unsynced: crate::tr!("player-lyrics-unsynced"),
+        fullscreen: crate::tr!("player-full-screen"),
+        exit_fullscreen: crate::tr!("player-exit-full-screen"),
+        close: crate::tr!("ui-close-now-playing"),
+        button: crate::tr!("settings-lyrics"),
+    }
+}
+
+/// A song's lyrics chosen for this platform. The verified Better Lyrics source needs the
+/// Cloudflare WebView (turnstile.rs, desktop only, plan 04), so the unverified sources —
+/// Unison, LRCLib and YouTube Music's own plain text — are what answer here. The same
+/// `choose` the desktop runs picks the first available in order, then the lines become
+/// the view. Pure Rust, so the host suite drives it.
+pub(crate) fn lyrics_view(video_id: &str, set: &LyricsSet) -> LyricsView {
+    let order: Vec<(Provider, bool)> = Provider::ALL.iter().map(|p| (*p, true)).collect();
+    let Some(provider) = crate::lyrics::choose(&order, &HashMap::new(), video_id, set) else {
+        return LyricsView::default();
+    };
+    let Some(lyrics) = set.get(provider) else {
+        return LyricsView::default();
+    };
+    let sync = provider.sync();
+    LyricsView {
+        synced: lyrics.sync != Sync::None,
+        word_synced: lyrics.sync == Sync::Word,
+        source_label: crate::tr!("player-lyrics-source-name", name = provider.name()),
+        sync_label: match sync {
+            crate::lyrics::SyncKind::Syllable => crate::tr!("player-sync-syllable"),
+            crate::lyrics::SyncKind::Word => crate::tr!("player-sync-word"),
+            crate::lyrics::SyncKind::Line => crate::tr!("player-sync-line"),
+            crate::lyrics::SyncKind::Unsynced => crate::tr!("player-sync-none"),
+        }
+        .to_owned(),
+        plain: crate::lyrics::plain_words(lyrics),
+        lines: lyrics.lines.iter().map(line_view).collect(),
+    }
+}
+
+fn line_view(line: &Line) -> LyricLineView {
+    let rtl = crate::bidi::rtl_base(&line.text);
+    let mut words: Vec<LyricWordView> = line
+        .parts
+        .iter()
+        .map(|part| LyricWordView {
+            text: crate::bidi::visual(&part.text).into_owned(),
+            start_ms: part.start.max(0) as u64,
+            end_ms: (part.start + part.dur).max(0) as u64,
+            bg: part.bg,
+        })
+        .collect();
+    // Right-to-left lines are laid out right to left: the words are handed over in display
+    // order, each keeping its own timing, as `bidi.rs` orders the desktop's words.
+    if rtl {
+        words.reverse();
+    }
+    LyricLineView {
+        text: crate::bidi::visual(&line.text).into_owned(),
+        // Translations and romanizations ship with some sources; without a chosen language
+        // on Android yet, the first shipped one is shown, or nothing (plain fallback).
+        translation: line.translations.first().map(|(_, text)| text.clone()).unwrap_or_default(),
+        roman: line.romanization.clone().unwrap_or_default(),
+        start_ms: line.start.max(0) as u64,
+        end_ms: line.end().max(0) as u64,
+        instrumental: line.instrumental,
+        agent: line.agent.clone().unwrap_or_default(),
+        words,
+    }
+}
+
+/// The last line whose start is at or before `t_ms`, or `-1` before the first. Instrumental
+/// gaps are lines too, so "the line being sung" is `♪` through them.
+fn active_line(lines: &[LyricLineView], t_ms: f64) -> i32 {
+    let t = t_ms.max(0.0);
+    let mut active = -1i32;
+    for (index, line) in lines.iter().enumerate() {
+        if line.start_ms as f64 <= t {
+            active = index as i32;
+        } else {
+            break;
+        }
+    }
+    active
+}
+
+/// The lyrics clock: the audio position smoothed so it never steps backwards while
+/// playing. The output device takes audio in blocks (~40 ms), so the raw position jumps;
+/// without this the karaoke sweep steps once per block instead of flowing. The same idea
+/// as the desktop's `lyric_prefs::Clock`.
+#[derive(Default)]
+struct LyricClock {
+    shown_ms: f64,
+    wall: f64,
+    playing: bool,
+}
+
+impl LyricClock {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Eases the shown position toward the engine's, never backwards while playing. `now` is
+    /// a monotonic seconds clock; the song clock runs at 1×.
+    fn tick(&mut self, pos_ms: f64, playing: bool, now: f64) -> f64 {
+        if !playing || !self.playing || self.wall == 0.0 {
+            self.shown_ms = pos_ms;
+        } else {
+            let dt = (now - self.wall).max(0.0);
+            let predicted = self.shown_ms + dt * 1000.0;
+            let err = pos_ms - predicted;
+            if err.abs() > 250.0 {
+                // A seek or a stall: snap rather than glide.
+                self.shown_ms = pos_ms;
+            } else {
+                self.shown_ms = (predicted + err * (dt * 6.0).min(1.0)).max(self.shown_ms);
+            }
+        }
+        self.wall = now;
+        self.playing = playing;
+        self.shown_ms
+    }
+}
+
+/// The Android lyrics state (task 21): the chosen source, the lines, the smoothed clock
+/// and the line the clock is on. Pure Rust — no Slint, no JNI and no network — so the host
+/// suite drives the clock and the active-line search (02 §12). The controller sends the
+/// `Req::Lyrics` and receives `Resp::Lyrics`.
+pub struct LyricsState {
+    /// Whether the panel wants lyrics (opening asks for the current track's).
+    open: bool,
+    /// The track id a request is in flight for.
+    requested: Option<String>,
+    /// The track id whose lines are on screen.
+    shown: Option<String>,
+    view: LyricsView,
+    /// Bumped when the lines (not the clock) change: the cdylib rebuilds the model only
+    /// then, never every frame.
+    generation: u64,
+    clock: LyricClock,
+    position_ms: u64,
+    active: i32,
+    playing: bool,
+    error: Option<String>,
+    loading: bool,
+}
+
+impl LyricsState {
+    pub fn new() -> Self {
+        Self {
+            open: false,
+            requested: None,
+            shown: None,
+            view: LyricsView::default(),
+            generation: 0,
+            clock: LyricClock::default(),
+            position_ms: 0,
+            active: -1,
+            playing: false,
+            error: None,
+            loading: false,
+        }
+    }
+
+    pub fn open(&self) -> bool {
+        self.open
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn view(&self) -> LyricsView {
+        self.view.clone()
+    }
+
+    pub fn clock_view(&self) -> LyricsClockView {
+        LyricsClockView {
+            open: self.open,
+            loading: self.loading,
+            error: self.error.clone(),
+            position_ms: self.position_ms,
+            active: self.active,
+            playing: self.playing,
+        }
+    }
+
+    /// The panel opened or closed. Opening asks for the current track when it is not
+    /// already loaded or loading; closing keeps the lines, so reopening the same song is
+    /// instant.
+    pub fn set_open(&mut self, open: bool, track: Option<&Track>) -> Option<Track> {
+        self.open = open;
+        if !open {
+            return None;
+        }
+        self.ensure(track)
+    }
+
+    /// Asks for the track's lyrics when neither they nor a request for them are already
+    /// here. A new song clears the previous lines at once (they belong to it), so the
+    /// screen never shows one song's words under another.
+    pub fn ensure(&mut self, track: Option<&Track>) -> Option<Track> {
+        let Some(track) = track else {
+            if self.shown.take().is_some() || self.requested.take().is_some() {
+                self.clear();
+            }
+            return None;
+        };
+        if self.shown.as_deref() == Some(track.id.as_str()) || self.requested.as_deref() == Some(track.id.as_str()) {
+            return None;
+        }
+        self.requested = Some(track.id.clone());
+        self.shown = None;
+        self.view = LyricsView::default();
+        self.loading = true;
+        self.error = None;
+        self.clock.reset();
+        self.active = -1;
+        self.generation += 1;
+        Some(track.clone())
+    }
+
+    /// The answered lyrics. An answer for a track the user has moved on from is dropped.
+    pub fn on_lyrics(&mut self, video_id: &str, set: &LyricsSet) -> bool {
+        if self.requested.as_deref() != Some(video_id) {
+            return false;
+        }
+        self.requested = None;
+        self.shown = Some(video_id.to_owned());
+        self.loading = false;
+        self.error = None;
+        self.view = lyrics_view(video_id, set);
+        self.active = -1;
+        self.clock.reset();
+        self.generation += 1;
+        true
+    }
+
+    /// A lyrics request failed. It stays a readable state (the page names it) rather than
+    /// a crash; the previous source is gone, so the page offers the empty state after it.
+    pub fn on_error(&mut self, message: &str) -> bool {
+        if self.requested.is_none() {
+            return false;
+        }
+        self.requested = None;
+        self.loading = false;
+        self.error = Some(message.to_owned());
+        true
+    }
+
+    /// Every frame while open: smooth the clock and find the active line. Returns whether
+    /// the active line changed (the page re-centres then, and only then).
+    pub fn tick(&mut self, position_ms: u64, playing: bool, now: f64) -> bool {
+        if !self.open {
+            return false;
+        }
+        let smoothed = self.clock.tick(position_ms as f64, playing, now).max(0.0);
+        self.position_ms = smoothed as u64;
+        self.playing = playing;
+        let active = active_line(&self.view.lines, smoothed);
+        if active != self.active {
+            self.active = active;
+            return true;
+        }
+        false
+    }
+
+    fn clear(&mut self) {
+        self.shown = None;
+        self.requested = None;
+        self.view = LyricsView::default();
+        self.loading = false;
+        self.error = None;
+        self.active = -1;
+        self.position_ms = 0;
+        self.generation += 1;
+    }
+}
+
+impl Default for LyricsState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// The bridge (task 11): the backend's answers drained on the UI thread, Home mapped to
 /// [`HomeView`], and the 5,000-row probe that proves the virtualised list.
 ///
@@ -2192,6 +2558,9 @@ pub struct Controller {
     /// Task 19: the play queue and the state around it (repeat, shuffle, what plays next,
     /// the session restored across launches). It returns `Req`s; the controller sends them.
     playback: RefCell<Playback>,
+    /// Task 21: the lyrics panel, its chosen source, the smoothed clock and the active
+    /// line.
+    lyrics: RefCell<LyricsState>,
     /// The audio engine, so a play can install its generation (`wanted_gen`/`staged_gen`)
     /// and the controls can pause and resume. The engine itself is the task 06 one.
     audio: AudioHandle,
@@ -2233,6 +2602,7 @@ impl Controller {
             library: RefCell::new(library),
             logged_in: Cell::new(signed_in),
             playback: RefCell::new(Playback::new()),
+            lyrics: RefCell::new(LyricsState::new()),
             audio,
             audio_events,
             started: std::time::Instant::now(),
@@ -2558,6 +2928,47 @@ impl Controller {
         let at = (ratio.clamp(0.0, 1.0) * duration as f64) as u64;
         use crate::audio::AudioCmd;
         self.audio.send(AudioCmd::Seek(std::time::Duration::from_millis(at)));
+    }
+
+    // ------------------------------------------------------------ task 21: lyrics
+
+    /// The lyrics panel opened (true) or closed (false). Opening asks for the current
+    /// track's lyrics once; closing keeps them, so reopening the same song is instant.
+    pub fn set_lyrics_open(&self, open: bool) {
+        let current = self.playback.borrow().playing_track().cloned();
+        let request = self.lyrics.borrow_mut().set_open(open, current.as_ref());
+        if let Some(track) = request {
+            self.backend.request(Req::Lyrics(track));
+        }
+        self.changed.set(true);
+    }
+
+    /// Whether the lyrics panel is open (the cdylib keeps the panel and the frame rate in
+    /// step with it).
+    pub fn lyrics_open(&self) -> bool {
+        self.lyrics.borrow().open()
+    }
+
+    /// The lyrics data (the model). Rebuilt only when the source changes.
+    pub fn lyrics(&self) -> LyricsView {
+        self.lyrics.borrow().view()
+    }
+
+    /// The lyrics clock and active line, small enough to publish every frame.
+    pub fn lyrics_clock(&self) -> LyricsClockView {
+        self.lyrics.borrow().clock_view()
+    }
+
+    /// The generation of the lyrics model; the cdylib rebuilds the Slint model only when
+    /// it changes, never every frame.
+    pub fn lyrics_generation(&self) -> u64 {
+        self.lyrics.borrow().generation()
+    }
+
+    /// A lyric line tapped: seek to its start time.
+    pub fn seek_to_ms(&self, ms: u64) {
+        use crate::audio::AudioCmd;
+        self.audio.send(AudioCmd::Seek(std::time::Duration::from_millis(ms)));
     }
 
     /// Sends the requests one playback operation returned, installing each play's generation
@@ -2937,12 +3348,29 @@ impl Controller {
     }
 
     /// The suggestion debounce's clock, called from the frame timer. Sends the queued
-    /// `Req::Suggest` when the pause has passed; returns whether anything started.
+    /// `Req::Suggest` when the pause has passed; returns whether anything started. From
+    /// task 21 it also keeps the lyrics panel's track loaded and its clock moving.
     pub fn tick(&self) -> bool {
         let now = self.started.elapsed().as_secs_f64();
-        let Some((query, round)) = self.search.borrow_mut().due_suggest(now) else { return false };
-        self.backend.request(Req::Suggest { query, round });
-        true
+        let mut changed = false;
+        if let Some((query, round)) = self.search.borrow_mut().due_suggest(now) {
+            self.backend.request(Req::Suggest { query, round });
+            changed = true;
+        }
+        let lyrics_open = self.lyrics.borrow().open();
+        if lyrics_open {
+            let current = self.playback.borrow().playing_track().cloned();
+            if let Some(track) = self.lyrics.borrow_mut().ensure(current.as_ref()) {
+                self.backend.request(Req::Lyrics(track));
+                changed = true;
+            }
+            let position = self.position_ms();
+            let playing = self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed);
+            if self.lyrics.borrow_mut().tick(position, playing, now) {
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn search(&self) -> SearchView {
@@ -3065,6 +3493,13 @@ impl Controller {
                     }
                     changed = true;
                 }
+                // Task 21: the lyrics the open panel asked for. An answer for a song the
+                // user has moved on from is dropped inside the state.
+                Resp::Lyrics { video_id, lyrics } => {
+                    if self.lyrics.borrow_mut().on_lyrics(&video_id, &lyrics) {
+                        changed = true;
+                    }
+                }
                 Resp::Error(message) => {
                     // An error carries no page key, so every view that is waiting is told;
                     // one that is not loading ignores it (HomeFeed shows it only when it
@@ -3076,6 +3511,7 @@ impl Controller {
                     self.collection.borrow_mut().on_error(&message);
                     self.artist.borrow_mut().on_error(&message);
                     self.library.borrow_mut().on_error(&message);
+                    self.lyrics.borrow_mut().on_error(&message);
                     log::warn!("android controller: {message}");
                     changed = true;
                 }
@@ -4108,5 +4544,115 @@ mod tests {
         lib.set_filter("moon");
         assert_eq!(lib.view().shown, 1);
         assert_eq!(lib.view().rows[0].title, "Moon");
+    }
+
+    // -------------------------------------------------------------- task 21: lyrics
+
+    fn lyric_line(start: i32, dur: i32, text: &str) -> Line {
+        Line { start, dur, text: text.into(), ..Default::default() }
+    }
+
+    fn lyric_set(provider: Provider, sync: Sync, lines: Vec<Line>) -> LyricsSet {
+        LyricsSet { sources: vec![crate::lyrics::Lyrics { lines, sync, provider, language: None, songwriters: vec![] }] }
+    }
+
+    #[test]
+    fn the_active_line_follows_the_clock_and_a_gap_is_instrumental() {
+        let lines = vec![
+            line_view(&lyric_line(0, 2000, "one")),
+            line_view(&Line { start: 2000, dur: 3000, instrumental: true, ..Default::default() }),
+            line_view(&lyric_line(5000, 2000, "two")),
+        ];
+        assert_eq!(active_line(&lines, 0.0), 0);
+        assert_eq!(active_line(&lines, 1999.0), 0);
+        assert_eq!(active_line(&lines, 2000.0), 1, "an instrumental gap is a line of its own");
+        assert_eq!(active_line(&lines, 5001.0), 2);
+        assert_eq!(active_line(&lines, -5.0), -1, "before the song nothing is active");
+    }
+
+    #[test]
+    fn a_plain_source_is_the_plain_fallback_and_a_synced_one_has_lines() {
+        let plain = lyric_set(Provider::LrclibPlain, Sync::None, vec![lyric_line(0, 0, "a"), lyric_line(0, 0, "b")]);
+        let view = lyrics_view("v", &plain);
+        assert!(!view.synced, "an unsynced source is the plain fallback");
+        assert_eq!(view.lines.len(), 2);
+        assert_eq!(view.plain, "a\nb", "the fallback joins the words");
+
+        let synced = lyric_set(Provider::UnisonSynced, Sync::Line, vec![lyric_line(1000, 2000, "hello")]);
+        let view = lyrics_view("v", &synced);
+        assert!(view.synced);
+        assert_eq!(view.lines[0].start_ms, 1000);
+        assert_eq!(view.lines[0].end_ms, 3000);
+        assert!(view.lines[0].words.is_empty(), "line-synced lines carry no word timings");
+    }
+
+    #[test]
+    fn word_timings_are_carried_for_the_karaoke_sweep() {
+        let line = Line {
+            start: 0,
+            dur: 1000,
+            text: "hello world".into(),
+            parts: vec![
+                crate::lyrics::Part { start: 0, dur: 500, text: "hello ".into(), bg: false },
+                crate::lyrics::Part { start: 500, dur: 500, text: "world".into(), bg: false },
+            ],
+            ..Default::default()
+        };
+        let set = lyric_set(Provider::UnisonRich, Sync::Word, vec![line]);
+        let view = lyrics_view("v", &set);
+        assert!(view.word_synced);
+        assert_eq!(view.lines[0].words.len(), 2);
+        assert_eq!(view.lines[0].words[1].start_ms, 500);
+        assert_eq!(view.lines[0].words[1].end_ms, 1000);
+    }
+
+    #[test]
+    fn opening_asks_once_and_a_new_song_replaces_the_old_lines() {
+        let mut state = LyricsState::default();
+        let first = track("a", "One", Some(100));
+        assert!(state.set_open(true, Some(&first)).is_some(), "opening asks for the song");
+        assert!(state.set_open(true, Some(&first)).is_none(), "a second open does not ask again");
+        assert!(state.clock_view().loading);
+        let set = lyric_set(Provider::UnisonSynced, Sync::Line, vec![lyric_line(0, 1000, "one")]);
+        assert!(state.on_lyrics("a", &set));
+        assert!(!state.clock_view().loading);
+        // Reopening the same song is instant.
+        state.set_open(false, None);
+        assert!(state.set_open(true, Some(&first)).is_none());
+
+        // A different song: the old lines go at once and the new ones are requested.
+        state.set_open(false, None);
+        let second = track("b", "Two", Some(100));
+        assert!(state.set_open(true, Some(&second)).is_some());
+        assert!(state.view().lines.is_empty(), "the previous song's words do not linger");
+        assert!(!state.on_lyrics("a", &set), "an answer for the song the user left is dropped");
+    }
+
+    #[test]
+    fn the_clock_glides_forward_and_snaps_on_a_seek() {
+        let mut state = LyricsState::default();
+        state.set_open(true, Some(&track("a", "One", Some(100))));
+        state.on_lyrics("a", &lyric_set(Provider::UnisonSynced, Sync::Line, vec![lyric_line(0, 10000, "one")]));
+        // Playing from 1000 ms, then the device reports the same block a moment later.
+        state.tick(1000, true, 10.0);
+        let a = state.clock_view().position_ms;
+        state.tick(1000, true, 10.016);
+        let b = state.clock_view().position_ms;
+        assert!(b >= a, "the clock never steps back while playing");
+        // A seek jumps rather than glides.
+        state.tick(50_000, true, 10.05);
+        assert_eq!(state.clock_view().active, 0, "the only line spans the seek target");
+        assert!((state.clock_view().position_ms as i64 - 50_000).abs() < 50);
+    }
+
+    #[test]
+    fn the_active_change_is_reported_once_per_line() {
+        let mut state = LyricsState::default();
+        state.set_open(true, Some(&track("a", "One", Some(100))));
+        let lines = vec![lyric_line(0, 1000, "one"), lyric_line(1000, 1000, "two")];
+        state.on_lyrics("a", &lyric_set(Provider::UnisonSynced, Sync::Line, lines));
+        assert!(state.tick(0, false, 1.0), "the first line becomes active");
+        assert!(!state.tick(100, false, 1.1), "same line: no re-centre");
+        assert!(state.tick(1500, false, 1.2), "the next line becomes active");
     }
 }
