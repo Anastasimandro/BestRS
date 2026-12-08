@@ -27,13 +27,11 @@ mod pace;
 mod pages;
 mod palette;
 mod playback;
-mod queue;
 mod ratings;
 mod responses;
 mod row_drag;
 mod seek_wheel;
 mod shell;
-mod shuffle;
 mod titlebar;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
@@ -63,11 +61,14 @@ use crate::shader::Background;
 use crate::theme;
 use crate::ytm::Scope;
 use lists::{LIBRARY_SONGS, LIKED_MUSIC, Lists};
-use queue::Queue;
-use shuffle::{shuffle, shuffle_to_play};
+use crate::queue::Queue;
 use dev::{dev_screenshot, dev_var};
 use dialogs::text_field;
-pub use queue::Repeat;
+pub use crate::queue::Repeat;
+/// The queue engine now lives at the crate root (task 19) so Android reuses it. It is
+/// re-exported here so the desktop's own children keep reaching it as `super::queue`,
+/// and nothing in this tree had to change when it moved.
+pub(crate) use crate::queue;
 
 #[derive(Clone, PartialEq, Hash, Debug)]
 pub enum Page {

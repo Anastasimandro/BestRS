@@ -12,6 +12,8 @@ use std::cell::{Cell, RefCell};
 
 use crossbeam_channel::Receiver;
 
+use crate::android_playback::{Playback, PlaybackView};
+use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Collection, Library, Req, Resp, SearchResults};
 use crate::model::{Card, Shelf, ShelfKind, Target, Thumb, Track};
 
@@ -2140,6 +2142,15 @@ pub struct Controller {
     /// Whether an account is signed in: the collection's Save and the artist's Subscribe
     /// only exist then, as on the desktop. Fed by `Resp::LoggedIn`.
     logged_in: Cell<bool>,
+    /// Task 19: the play queue and the state around it (repeat, shuffle, what plays next,
+    /// the session restored across launches). It returns `Req`s; the controller sends them.
+    playback: RefCell<Playback>,
+    /// The audio engine, so a play can install its generation (`wanted_gen`/`staged_gen`)
+    /// and the controls can pause and resume. The engine itself is the task 06 one.
+    audio: AudioHandle,
+    /// The engine's events (`Finished`, `PrepareNext`, `GaplessAdvanced`…), drained with the
+    /// backend's answers so the queue advances when a song ends without any UI polling.
+    audio_events: Receiver<AudioEvent>,
     /// The clock the suggestion debounce counts on. A plain `Instant` at the boundary
     /// keeps the state itself testable with an explicit `now` (see [`SearchState`]).
     started: std::time::Instant,
@@ -2151,7 +2162,7 @@ impl Controller {
     // passes the values it gets from `platform::start_backend` without naming them.
     // Their effective visibility is crate-wide, so the public constructor needs this.
     #[allow(private_interfaces)]
-    pub fn new(backend: Backend, responses: Receiver<Resp>) -> Self {
+    pub fn new(backend: Backend, responses: Receiver<Resp>, audio: AudioHandle, audio_events: Receiver<AudioEvent>) -> Self {
         // A saved session is loaded by the API before the controller exists (as on the
         // desktop, `ui::App::new`), and `Resp::LoggedIn` is only sent when the user signs
         // in or out. Starting from the backend's answer keeps a relaunch signed in
@@ -2174,11 +2185,49 @@ impl Controller {
             artist: RefCell::new(ArtistState::default()),
             library: RefCell::new(library),
             logged_in: Cell::new(signed_in),
+            playback: RefCell::new(Playback::new()),
+            audio,
+            audio_events,
             started: std::time::Instant::now(),
             changed: Cell::new(false),
         };
+        // Task 19: the queue the last run left comes back, paused at its place, before the
+        // first frame draws it (a killed app opens on the same song). Read from filesDir,
+        // where task 17's settings live; a queue is not a secret, so it is not vaulted.
+        controller.restore_session();
         controller.request_home();
         controller
+    }
+
+    /// Reads the saved queue from `filesDir/queue.json` into the playback state. A missing
+    /// file is a first run; a broken one starts empty rather than failing startup. The
+    /// restored song is left paused where it was (`resume_at`), with the engine's duration
+    /// and position set so the UI would read them without opening a stream.
+    fn restore_session(&self) {
+        let path = self.backend.data_dir().join(crate::android_playback::FILE);
+        match std::fs::read_to_string(&path) {
+            Ok(json) => {
+                if self.playback.borrow_mut().restore(&json) {
+                    self.install_restored_state();
+                    let view = self.playback.borrow().view(self.position_ms());
+                    log::info!("playback: restored the last queue ({} songs, index {}, shuffled {})", view.len, view.index, view.shuffled);
+                } else {
+                    log::warn!("playback: {} could not be read back; starting with no queue", path.display());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!("playback: couldn't read {}: {e}", path.display()),
+        }
+    }
+
+    /// After a restore, the engine's atomics describe the waiting song, so the UI reads the
+    /// right length and position without a play.
+    fn install_restored_state(&self) {
+        let playback = self.playback.borrow();
+        let duration_ms = playback.playing_track().and_then(|t| t.duration).map_or(0, |d| d as u64 * 1000);
+        let position_ms = playback.resume_at().map_or(0, |at| at.as_millis() as u64);
+        self.audio.status.duration_ms.store(duration_ms, std::sync::atomic::Ordering::Relaxed);
+        self.audio.status.position_ms.store(position_ms, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Asks for the default Home feed again (first fill, retry, pull-to-refresh).
@@ -2310,52 +2359,215 @@ impl Controller {
     }
 
     /// The Play button of the album/playlist page on screen: asks the backend for the
-    /// collection's songs as a play queue. The resolver and the queue are tasks 18-19, so
-    /// this starts the request and logs the queue until they land.
+    /// collection's songs. The `Resp::PlayQueue` that answers builds the queue and starts it
+    /// (task 19), shuffled or not.
     pub fn play_open(&self) {
-        let target = self.collection.borrow().key.clone();
-        if let Some(target) = target {
-            self.request_play(&target);
+        if let Some(target) = self.collection.borrow().key.clone() {
+            self.request_play(&target, false);
         }
     }
 
-    /// The Shuffle button. There is no request-level shuffle; the order is the queue's
-    /// (task 19), so this starts the same play request and logs the intent.
+    /// The Shuffle button: the same play request, remembering that the order asked for was
+    /// the shuffled one. The order itself is the queue's (task 19).
     pub fn shuffle_open(&self) {
-        let target = self.collection.borrow().key.clone();
-        if let Some(target) = target {
-            log::info!("android controller: shuffle asked for {}; the order lands with the queue (task 19)", target.id());
-            self.request_play(&target);
+        if let Some(target) = self.collection.borrow().key.clone() {
+            log::info!("playback: shuffle asked for {}", target.id());
+            self.request_play(&target, true);
         }
     }
 
     /// The Play button of the artist page on screen: their top songs as a play queue.
     pub fn play_open_artist(&self) {
-        let id = self.artist.borrow().key.clone();
-        if let Some(id) = id {
-            self.request_play(&PageRef::Artist(id));
+        if let Some(id) = self.artist.borrow().key.clone() {
+            self.request_play(&PageRef::Artist(id), false);
         }
     }
 
     /// The artist page's Shuffle button (see [`Controller::shuffle_open`]).
     pub fn shuffle_open_artist(&self) {
-        let id = self.artist.borrow().key.clone();
-        if let Some(id) = id {
-            log::info!("android controller: shuffle asked for artist {id}; the order lands with the queue (task 19)");
-            self.request_play(&PageRef::Artist(id));
+        if let Some(id) = self.artist.borrow().key.clone() {
+            log::info!("playback: shuffle asked for artist {id}");
+            self.request_play(&PageRef::Artist(id), true);
         }
     }
 
-    /// Asks the backend for a collection's or artist's songs, to play them (tasks 18-19
-    /// consume `Resp::PlayQueue`; until then it is logged).
-    fn request_play(&self, target: &PageRef) {
+    /// Asks the backend for a collection's or artist's songs, and tells the playback state
+    /// what was asked for so its answer (a `Resp::PlayQueue`) starts the queue.
+    fn request_play(&self, target: &PageRef, shuffled: bool) {
         let target = match target {
             PageRef::Album(id) => Target::Album(id.clone()),
             PageRef::Playlist(id) => Target::Playlist(id.clone()),
             PageRef::Artist(id) => Target::Artist(id.clone()),
         };
+        self.playback.borrow_mut().begin(target.clone(), shuffled);
         self.backend.request(Req::PlayCollection { target });
         self.changed.set(true);
+    }
+
+    // ------------------------------------------------------- task 19: the queue controls
+
+    /// The next song. Instant when the song after the current one was prefetched; at the end
+    /// of the queue with autoplay on, radio's songs continue.
+    pub fn play_next(&self) {
+        let reqs = self.playback.borrow_mut().next_track();
+        self.run(reqs);
+    }
+
+    /// The song before the current one.
+    pub fn play_prev(&self) {
+        let reqs = self.playback.borrow_mut().prev();
+        self.run(reqs);
+    }
+
+    /// The Shuffle button of now playing (tasks 20-22 call this): on, or off putting the
+    /// songs back in the order they had.
+    pub fn toggle_shuffle(&self) {
+        let reqs = self.playback.borrow_mut().toggle_shuffle();
+        self.run(reqs);
+    }
+
+    /// The Repeat button: Off -> All -> One -> Off.
+    pub fn toggle_repeat(&self) {
+        let repeat = self.playback.borrow_mut().cycle_repeat();
+        log::info!("playback: repeat is now {repeat:?}");
+        self.persist_session();
+        self.changed.set(true);
+    }
+
+    /// Play/pause from the mini player (tasks 20-22). A restored, not-yet-loaded song starts
+    /// from where it was saved; a loaded one resumes where the engine paused.
+    pub fn toggle_play(&self) {
+        use crate::audio::AudioCmd;
+        if self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed) {
+            self.audio.send(AudioCmd::Pause);
+            return;
+        }
+        let reqs = self.playback.borrow_mut().resume();
+        if reqs.is_empty() {
+            self.audio.send(AudioCmd::Resume);
+        } else {
+            self.run(reqs);
+        }
+    }
+
+    /// The settings the queue depends on (task 17's file): autoplay's radio, gapless handoff
+    /// and hidden explicit songs. Applied at startup and on every toggle.
+    pub fn set_playback_settings(&self, autoplay: bool, gapless: bool, hide_explicit: bool) {
+        self.playback.borrow_mut().set_settings(autoplay, gapless, hide_explicit);
+        self.audio.set_gapless(gapless);
+        self.changed.set(true);
+    }
+
+    /// The song playing and the queue's shape, for the now-playing and mini-player surfaces
+    /// (task 20 binds it). The position is read live off the engine.
+    pub fn playback(&self) -> PlaybackView {
+        self.playback.borrow().view(self.position_ms())
+    }
+
+    /// Sends the requests one playback operation returned, installing each play's generation
+    /// as the engine's `wanted_gen` (and a staged track's as `staged_gen`) before it goes
+    /// out, exactly as the desktop does, then saves the session so killing the app from
+    /// recents keeps the queue.
+    fn run(&self, reqs: Vec<Req>) {
+        for req in reqs {
+            match &req {
+                Req::Play { generation, .. } => self.audio.status.wanted_gen.store(*generation, std::sync::atomic::Ordering::Relaxed),
+                Req::StageNext { generation, .. } => self.audio.status.staged_gen.store(*generation, std::sync::atomic::Ordering::Release),
+                _ => {}
+            }
+            self.backend.request(req);
+        }
+        self.persist_session();
+        self.changed.set(true);
+    }
+
+    /// Writes the queue to `filesDir/queue.json` atomically (a temp file, then a rename), so
+    /// a kill mid-write leaves the previous session rather than a truncated one.
+    fn persist_session(&self) {
+        let json = {
+            let playback = self.playback.borrow();
+            playback.session_json(self.position_ms(), self.duration_ms())
+        };
+        let Some(json) = json else { return };
+        let path = self.backend.data_dir().join(crate::android_playback::FILE);
+        let tmp = path.with_extension("json.tmp");
+        let write = std::fs::write(&tmp, json.as_bytes()).and_then(|()| std::fs::rename(&tmp, &path));
+        if let Err(e) = write {
+            log::warn!("playback: couldn't save the queue to {}: {e}", path.display());
+        }
+    }
+
+    /// The engine's position, in milliseconds.
+    fn position_ms(&self) -> u64 {
+        self.audio.status.position().as_millis() as u64
+    }
+
+    /// The engine's duration, in milliseconds.
+    fn duration_ms(&self) -> u64 {
+        self.audio.status.duration_ms.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Task 19's on-device proof, debug builds only (the marker idea of tasks 04-23):
+    /// `adb shell run-as io.bestrs touch files/queue-self-check` then relaunch.
+    /// - First launch with no queue: plants a 30-song shuffled queue and saves it, so the
+    ///   file survives a kill from recents.
+    /// - Next launch, after the kill: the queue has been restored (by [`Self::new`]); this
+    ///   walks it to the end with `next`, logging that every song played once and none
+    ///   repeated before the queue ran out.
+    ///
+    /// Release builds never compile it.
+    #[cfg(debug_assertions)]
+    pub fn debug_queue_probe(&self) {
+        let marker = self.backend.data_dir().join("queue-self-check");
+        if !marker.exists() {
+            return;
+        }
+        let _ = std::fs::remove_file(&marker);
+        // Launch 1: plant a synthetic queue (no network: the ids are not real songs) and
+        // save it. The Play requests are dropped, not sent.
+        let planted = {
+            let mut playback = self.playback.borrow_mut();
+            if playback.playing_track().is_some() {
+                None
+            } else {
+                let target = Target::Playlist("self-check".into());
+                let tracks: Vec<Track> = (0..30)
+                    .map(|i| Track { id: format!("self-check-{i}"), title: format!("Self check {i}"), duration: Some(200), ..Default::default() })
+                    .collect();
+                playback.begin(target.clone(), true);
+                let _ = playback.on_play_queue(&target, tracks);
+                Some(playback.view(0))
+            }
+        };
+        if let Some(view) = planted {
+            self.persist_session();
+            log::info!("queue self-check: planted a {}-song shuffled queue at index {}; kill the app and relaunch to see it restored", view.len, view.index);
+            return;
+        }
+        // Launch 2: the queue came back. Walk it with `next` and count what played.
+        let mut playback = self.playback.borrow_mut();
+        let view = playback.view(0);
+        log::info!("queue self-check: restored the last queue ({} songs, index {}, shuffled {}) - the queue survived the kill", view.len, view.index, view.shuffled);
+        let mut heard: Vec<String> = Vec::new();
+        if let Some(t) = playback.playing_track() {
+            heard.push(t.id.clone());
+        }
+        loop {
+            let reqs = playback.next_track();
+            if !reqs.iter().any(|r| matches!(r, Req::Play { .. })) {
+                break;
+            }
+            if let Some(t) = playback.playing_track() {
+                heard.push(t.id.clone());
+            }
+        }
+        let distinct: std::collections::HashSet<&String> = heard.iter().collect();
+        log::info!(
+            "queue self-check: next walked {} songs, {} distinct, before the queue ran out - shuffle does not repeat until exhausted: {}",
+            heard.len(),
+            distinct.len(),
+            heard.len() == distinct.len()
+        );
     }
 
     /// The Save/Remove button of the collection on screen: toggles it in the account
@@ -2709,12 +2921,29 @@ impl Controller {
                     self.library.borrow_mut().on_uploads(&tracks);
                     changed = true;
                 }
-                // The play request reached the backend. The resolver and the queue are
-                // tasks 18-19; until then the queue that comes back is logged.
-                Resp::PlayQueue { title, tracks, .. } => {
-                    log::info!("android controller: play queue ready for {title} ({} songs); playback is task 18", tracks.len());
+                // Task 19: the songs the Play/Shuffle button asked for are in — build the
+                // queue and start it, shuffled or in order.
+                Resp::PlayQueue { target, title, tracks } => {
+                    log::info!("playback: {title} ready ({} songs)", tracks.len());
+                    let reqs = self.playback.borrow_mut().on_play_queue(&target, tracks);
+                    self.run(reqs);
                     changed = true;
                 }
+                // Autoplay's or Smart shuffle's songs: join the queue (or mix in).
+                Resp::Radio { seed, tracks, smart } => {
+                    let reqs = self.playback.borrow_mut().on_radio(&seed, tracks, smart);
+                    self.run(reqs);
+                    changed = true;
+                }
+                Resp::PlayError { generation, msg, .. } => {
+                    if self.playback.borrow_mut().on_play_error(generation) {
+                        log::warn!("playback: generation {generation} failed: {msg}");
+                    }
+                    changed = true;
+                }
+                // Android has no music-video stand-ins (plan 01 §2), so the two swaps have
+                // nothing to do here; a play's song version is resolved server-side already.
+                Resp::PlayingAs { .. } | Resp::StagedSong { .. } => {}
                 Resp::Subscribed { channel_id, on, ok } => {
                     if ok {
                         let mut artist = self.artist.borrow_mut();
@@ -2748,6 +2977,35 @@ impl Controller {
                     changed = true;
                 }
                 _ => log::debug!("android controller: an answer whose page is not built yet"),
+            }
+        }
+        // Task 19: the engine's events advance the queue when a song runs out, stage the next
+        // one for gapless, and recover nothing else. The lines are the ones the task 05-07
+        // self-checks' log formerly showed, so the diagnostics read the same.
+        while let Ok(event) = self.audio_events.try_recv() {
+            match event {
+                AudioEvent::Finished { generation } => {
+                    log::info!("audio: generation {generation} finished");
+                    let reqs = self.playback.borrow_mut().on_finished(generation);
+                    self.run(reqs);
+                    changed = true;
+                }
+                AudioEvent::Ending { generation } => log::debug!("audio: generation {generation} nears its end"),
+                AudioEvent::PrepareNext { generation } => {
+                    log::debug!("audio: staging generation {generation} for gapless");
+                    let reqs = self.playback.borrow_mut().stage(generation);
+                    self.run(reqs);
+                }
+                AudioEvent::GaplessAdvanced { generation } => {
+                    log::info!("audio: gapless advanced to generation {generation}");
+                    let reqs = self.playback.borrow_mut().on_gapless_advanced(generation);
+                    self.run(reqs);
+                    changed = true;
+                }
+                AudioEvent::Interrupted { generation, at, failure } => {
+                    log::warn!("audio: generation {generation} interrupted at {at:?} ({}): {}", failure.offer_backup, failure.reason)
+                }
+                AudioEvent::Error(message) => log::warn!("audio: {message}"),
             }
         }
         changed

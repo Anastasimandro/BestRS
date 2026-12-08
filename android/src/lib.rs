@@ -65,7 +65,7 @@ fn android_main(app: slint::android::AndroidApp) {
     // builds then play a synthesized tone through the real engine path (device open,
     // volume, pause/resume, position) — the on-device proof for this task while the
     // stream resolver that plays real songs is still task 18.
-    let _audio = ytm_rs::android::platform::start_audio();
+    let (audio, audio_events) = ytm_rs::android::platform::start_audio();
     // Task 18a: when `files/stream-self-check` exists, this launch proves the anonymous
     // resolver with a real song instead of task 06's tone; both drive the same player, so
     // only one runs at a time. The check removes the marker itself, so it runs once.
@@ -96,7 +96,7 @@ fn android_main(app: slint::android::AndroidApp) {
     }
     #[cfg(debug_assertions)]
     if !stream_self_check && !jsc_self_check && !potoken_self_check && !signed_stream_self_check {
-        ytm_rs::android::platform::audio_self_check(_audio);
+        ytm_rs::android::platform::audio_self_check(&audio);
     }
     #[cfg(debug_assertions)]
     ytm_rs::android::platform::potoken_self_check();
@@ -110,13 +110,13 @@ fn android_main(app: slint::android::AndroidApp) {
     // them on the UI thread (02 §3); the image pipeline shares the same runtime. The
     // controller keeps the last backend handle, so the runtime lives as long as the
     // window does.
-    let (controller, images) = match ytm_rs::android::platform::start_backend(_audio) {
+    let (controller, images) = match ytm_rs::android::platform::start_backend(&audio) {
         Some((backend, responses)) => {
             // Task 18a: the anonymous stream probe, once the backend that resolves and
             // buffers it exists. Debug builds only; release never compiles the function.
             #[cfg(debug_assertions)]
             if stream_self_check {
-                ytm_rs::android::platform::stream_self_check(&backend, _audio);
+                ytm_rs::android::platform::stream_self_check(&backend, &audio);
             }
             // Task 18b: the solver probe, once the backend that owns it exists.
             #[cfg(debug_assertions)]
@@ -143,12 +143,26 @@ fn android_main(app: slint::android::AndroidApp) {
                 move |req| backend.request(req)
             }));
             let images = Rc::new(ytm_rs::android::images::ImagePipeline::new(&backend));
-            let controller =
-                Rc::new(ytm_rs::android::controller::Controller::new(backend, responses));
+            // Task 19: the playback state gets the engine (to install play generations and
+            // pause/resume) and its event channel (to advance the queue when a song ends).
+            let controller = Rc::new(ytm_rs::android::controller::Controller::new(
+                backend,
+                responses,
+                audio.clone(),
+                audio_events,
+            ));
             (Some(controller), Some(images))
         }
         None => (None, None),
     };
+
+    // Task 19's on-device proof, debug builds only: when `files/queue-self-check` exists,
+    // this launch plants a synthetic queue (first run) or logs the one the last launch left
+    // as restored and walks it (after a kill). See `Controller::debug_queue_probe`.
+    #[cfg(debug_assertions)]
+    if let Some(controller) = controller.as_ref() {
+        controller.debug_queue_probe();
+    }
 
     // Task 04's on-device proof, until login (task 23) gives the vault a real user:
     // plants, reads back, then deletes a probe secret, so `adb logcat -s bestrs` and
@@ -189,6 +203,13 @@ fn android_main(app: slint::android::AndroidApp) {
     let settings = Rc::new(RefCell::new(ytm_rs::android::settings::load(ytm_rs::android::platform::data_dir())));
     apply_theme_from_settings(&window, &settings.borrow(), system_dark);
     window.global::<Typography>().set_font_scale(font_scale);
+
+    // Task 19: the queue's own settings — autoplay's radio, gapless handoff, hidden explicit
+    // songs — come from the same file and take effect from launch.
+    if let Some(controller) = controller.as_ref() {
+        let s = settings.borrow();
+        controller.set_playback_settings(s.autoplay, s.gapless, s.hide_explicit);
+    }
 
     // Task 17: the Settings page's fixed strings and its models (the 30 theme names, the
     // about credits and the licences), read once like every other page's labels. The
@@ -878,6 +899,11 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
                 save_settings(&s)
             };
+            // Task 19: autoplay, gapless and hidden explicit songs take effect at once.
+            if let Some(controller) = controller.as_ref() {
+                let s = store.borrow();
+                controller.set_playback_settings(s.autoplay, s.gapless, s.hide_explicit);
+            }
             publish_settings(&window, &store.borrow(), signed_in(controller.as_ref()), battery.get(), status_message(saved));
         });
     }

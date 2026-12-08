@@ -1,10 +1,21 @@
 //! The play queue: its songs, the one playing, repeat, shuffle, and the songs of a
 //! playlist still coming in. Only the state: the app starts the songs these pick, prefetches,
 //! and asks for radio.
+//!
+//! This is the desktop's queue engine, moved out of `ui/` in task 19 so the Android port
+//! reuses it instead of writing a second one (04 §6 marks it EXTRACT; 02 §6 keeps `ui/*`
+//! off the Android graph). It is pure state — `model::Track` and the shuffle algorithm,
+//! nothing egui and no Android — so it compiles for both and the host suite drives it.
+//!
+//! On Android only part of it is called yet: the queue sheet that reorders, removes and
+//! undoes (task 20) and the playlist fill are the desktop's for now, so they would read as
+//! dead code there. The lint is scoped to Android and to this module rather than sprinkled
+//! per method; the desktop build keeps it, where every one of them is used.
+#![cfg_attr(target_os = "android", allow(dead_code))]
 
 use crate::model::Track;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Repeat {
     Off,
     All,
@@ -156,7 +167,7 @@ impl Queue {
     /// Play `tracks` shuffled, with shuffle on (see `shuffle_to_play`): false as `replace`.
     pub fn replace_shuffled(&mut self, mut tracks: Vec<Track>, fill: Option<QueueFill>) -> bool {
         let order = tracks.iter().map(|t| t.id.clone()).collect();
-        super::shuffle_to_play(&mut tracks, self);
+        crate::shuffle::shuffle_to_play(&mut tracks, self);
         let played = self.replace(tracks, 0, fill);
         if played {
             self.unshuffled = Some(order);
@@ -265,7 +276,7 @@ impl Queue {
             self.index = Some(0);
         }
         let (done, rest) = self.tracks.split_at_mut(usize::from(cur.is_some()));
-        super::shuffle(rest, done);
+        crate::shuffle::shuffle(rest, done);
     }
 
     /// Put the songs in `order` (ids, of the songs shuffle started with and those that came
@@ -521,7 +532,7 @@ impl Queue {
             // Mixed into what's still to come, past the next song (it may be loading already).
             let from = self.index.map_or(0, |i| i + if was_at_end { 1 } else { 2 }).min(self.tracks.len());
             let (done, rest) = self.tracks.split_at_mut(from);
-            super::shuffle(rest, done);
+            crate::shuffle::shuffle(rest, done);
         }
         Some(Filled { ran_out, was_at_end })
     }

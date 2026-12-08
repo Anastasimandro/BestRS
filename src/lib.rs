@@ -41,6 +41,13 @@ pub mod android_components;
 #[cfg(any(target_os = "android", test))]
 #[path = "android/settings.rs"]
 pub mod android_settings;
+/// Android playback state (task 19): the queue (the shared [`crate::queue::Queue`]), repeat,
+/// shuffle, prefetch, gapless stage-next and the session a killed app comes back to. Pure
+/// Rust — it returns the `Req`s and the generation, never touches the backend or the audio
+/// device — so the host compiles it too and its tests run in `cargo test`.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/playback.rs"]
+pub mod android_playback;
 /// The Android artwork pipeline (task 11): download, decode at screen size, memory and
 /// disk cache, and the precomputed blur of 07 §3. Like the controller it keeps Slint out
 /// of its types (it returns RGBA), so the pure half compiles for the host and is tested
@@ -57,6 +64,11 @@ pub mod android_images;
 pub mod android_login;
 mod hls;
 mod proxy;
+/// The play queue engine and its shuffle. Task 19 moved both out of `ui/` (04 §6:
+/// EXTRACT) so the Android port reuses the same state machine instead of writing a
+/// second one; they are pure (`model::Track` only) and compile for every target.
+mod queue;
+mod shuffle;
 #[cfg(not(target_os = "android"))]
 mod renderer;
 #[cfg(not(target_os = "android"))]

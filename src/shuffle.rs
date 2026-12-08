@@ -6,8 +6,8 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
-use super::queue::Queue;
 use crate::model::Track;
+use crate::queue::Queue;
 
 /// Shuffle `v`, which plays after `before`. No two songs by one artist in a row, nor the
 /// first by the artist that ends `before`, where any order can manage that; where none
@@ -207,7 +207,7 @@ impl Rng {
 mod tests {
     use super::{Rng, dither, merge, shuffle_to_play, spread};
     use crate::model::{Link, Track};
-    use crate::ui::queue::{Queue, Repeat};
+    use crate::queue::{Queue, Repeat};
 
     /// `songs` as "artist/album/title".
     fn tracks(songs: &[&str]) -> Vec<Track> {

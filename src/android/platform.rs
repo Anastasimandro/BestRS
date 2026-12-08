@@ -209,12 +209,14 @@ pub fn vault_self_check() {
 /// The app's audio engine, spawned once. In a static because the engine's thread ends
 /// when its last `AudioHandle` drops (`audio::run` returns on a disconnected channel),
 /// and the Slint loop must outlive this function: the desktop keeps its handle in the
-/// UI App, which the controller bridge (task 11) will mirror by taking it from here.
+/// UI App, which the controller bridge (task 11) mirrors by taking it from here.
 static AUDIO: OnceLock<AudioHandle> = OnceLock::new();
 
-/// Spawns the engine and logs its events. Called once from `android_main`, before the
-/// Slint loop, so the device is ready by the time anything asks to play (and a failure
-/// is in the log when the screen comes up).
+/// Spawns the engine and hands back its handle and event channel. Called once from
+/// `android_main`, before the Slint loop, so the device is ready by the time anything asks
+/// to play (and a failure is in the log when the screen comes up). The events (`Finished`,
+/// `PrepareNext`…) go to the controller (task 19), which drains them with the backend's
+/// answers and logs the same lines this used to; task 11's controller owns both channels.
 ///
 /// The engine is the same one the desktop runs: one owner thread (`audio::run`) that
 /// opens cpal's output — on Android the AAudio host, whose JNI side reads `ndk-context`,
@@ -224,43 +226,19 @@ static AUDIO: OnceLock<AudioHandle> = OnceLock::new();
 /// lifecycle: background playback is the point (02 §5 rule 3), and AAudio keeps the
 /// stream while the process lives. Device changes and errors come back through the
 /// engine's own `DeviceLost` reopening.
-pub fn start_audio() -> &'static AudioHandle {
+#[allow(private_interfaces)]
+pub fn start_audio() -> (AudioHandle, Receiver<AudioEvent>) {
     let (events_tx, events_rx) = unbounded();
-    let audio = AUDIO.get_or_init(|| {
-        // 0.8 and the logarithmic slider are the desktop's defaults; settings persistence
-        // arrives with the controller (task 11). The wake is a no-op for now: nothing in
-        // the Slint tree reads the engine's state yet, and task 11's controller replaces
-        // it with whatever wakes its event loop.
-        crate::audio::spawn(0.8, true, None, events_tx, || {})
-    });
-    log_events(events_rx);
-    watch_awake(audio);
-    audio
-}
-
-/// Drains the engine's events so the channel never fills, logging each under `bestrs`.
-/// The controller (task 11) will consume them for the UI instead; until then the log is
-/// the consumer, which is also how the self-check's progress is followed.
-fn log_events(rx: Receiver<AudioEvent>) {
-    let spawned = std::thread::Builder::new().name("audio-events".into()).spawn(move || {
-        while let Ok(event) = rx.recv() {
-            match event {
-                AudioEvent::Finished { generation } => log::info!("audio: generation {generation} finished"),
-                AudioEvent::Ending { generation } => log::debug!("audio: generation {generation} nears its end"),
-                AudioEvent::PrepareNext { generation } => log::debug!("audio: staging generation {generation} for gapless"),
-                AudioEvent::GaplessAdvanced { generation } => log::info!("audio: gapless advanced to generation {generation}"),
-                AudioEvent::Interrupted { generation, at, failure } => {
-                    log::warn!("audio: generation {generation} interrupted at {at:?} ({}): {}", failure.offer_backup, failure.reason)
-                }
-                AudioEvent::Error(message) => log::warn!("audio: {message}"),
-            }
-        }
-    });
-    // Without the drain thread the channel would just fill up; keep going and let the
-    // first `Start` report the reason in the log.
-    if spawned.is_err() {
-        log::warn!("audio: couldn't spawn the event drain thread");
-    }
+    let audio = AUDIO
+        .get_or_init(|| {
+            // 0.8 and the logarithmic slider are the desktop's defaults; the controller
+            // applies the persisted playback settings (task 17) once it exists. The wake is
+            // a no-op: the Slint loop repaints on its own timer.
+            crate::audio::spawn(0.8, true, None, events_tx, || {})
+        })
+        .clone();
+    watch_awake(&audio);
+    (audio, events_rx)
 }
 
 /// Debug builds only, like the vault probe: drives the engine through what the task asks
