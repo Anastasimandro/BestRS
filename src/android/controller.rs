@@ -2316,10 +2316,9 @@ fn line_view(line: &Line) -> LyricLineView {
 /// The last line whose start is at or before `t_ms`, or `-1` before the first. Instrumental
 /// gaps are lines too, so "the line being sung" is `♪` through them.
 fn active_line(lines: &[LyricLineView], t_ms: f64) -> i32 {
-    let t = t_ms.max(0.0);
     let mut active = -1i32;
     for (index, line) in lines.iter().enumerate() {
-        if line.start_ms as f64 <= t {
+        if line.start_ms as f64 <= t_ms {
             active = index as i32;
         } else {
             break;
