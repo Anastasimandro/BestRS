@@ -1058,9 +1058,12 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
-        window.global::<Lyrics>().on_seek_ms(move |ms| {
-            controller.seek_to_ms(ms.max(0) as u64);
-        });
+        {
+            let controller = controller.clone();
+            window.global::<Lyrics>().on_seek_ms(move |ms| {
+                controller.seek_to_ms(ms.max(0) as u64);
+            });
+        }
     }
 
     // Task 17: the Settings page. The live copy is the `settings` Rc above; a change is
