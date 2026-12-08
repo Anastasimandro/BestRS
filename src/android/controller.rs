@@ -2508,43 +2508,50 @@ impl Controller {
     }
 
     /// Task 19's on-device proof, debug builds only (the marker idea of tasks 04-23):
-    /// `adb shell run-as io.bestrs touch files/queue-self-check` then relaunch.
-    /// - First launch with no queue: plants a 30-song shuffled queue and saves it, so the
-    ///   file survives a kill from recents.
+    /// `adb shell run-as io.bestrs touch files/queue-self-check` then relaunch. The marker
+    /// stays for the two launches the proof needs and is removed when it is done:
+    /// - First launch with no queue: plants a 30-song shuffled queue and saves it (the
+    ///   marker is left in place).
     /// - Next launch, after the kill: the queue has been restored (by [`Self::new`]); this
     ///   walks it to the end with `next`, logging that every song played once and none
-    ///   repeated before the queue ran out.
+    ///   repeated before the queue ran out, then removes the marker.
     ///
-    /// Release builds never compile it.
+    /// Start from a clear install (no saved queue) so the first launch has nothing to
+    /// restore. Release builds never compile it.
     #[cfg(debug_assertions)]
     pub fn debug_queue_probe(&self) {
         let marker = self.backend.data_dir().join("queue-self-check");
         if !marker.exists() {
             return;
         }
-        let _ = std::fs::remove_file(&marker);
-        // Launch 1: plant a synthetic queue (no network: the ids are not real songs) and
-        // save it. The Play requests are dropped, not sent.
-        let planted = {
+        // A queue is already loaded only when [`Self::new`] read the saved session back on
+        // this launch — the second half of the proof.
+        let restored = {
             let mut playback = self.playback.borrow_mut();
-            if playback.playing_track().is_some() {
-                None
-            } else {
+            if playback.playing_track().is_none() {
+                // Launch 1: plant a synthetic queue (no network: the ids are not real songs)
+                // and save it. The Play requests are dropped, not sent. The marker stays, so
+                // the relaunch runs the second half.
                 let target = Target::Playlist("self-check".into());
                 let tracks: Vec<Track> = (0..30)
                     .map(|i| Track { id: format!("self-check-{i}"), title: format!("Self check {i}"), duration: Some(200), ..Default::default() })
                     .collect();
                 playback.begin(target.clone(), true);
                 let _ = playback.on_play_queue(&target, tracks);
-                Some(playback.view(0))
+                let view = playback.view(0);
+                log::info!("queue self-check: planted a {}-song shuffled queue at index {}; kill the app (swipe from recents, or `am force-stop io.bestrs`) and relaunch to see it restored", view.len, view.index);
+                false
+            } else {
+                true
             }
         };
-        if let Some(view) = planted {
+        if !restored {
             self.persist_session();
-            log::info!("queue self-check: planted a {}-song shuffled queue at index {}; kill the app and relaunch to see it restored", view.len, view.index);
             return;
         }
-        // Launch 2: the queue came back. Walk it with `next` and count what played.
+        // Launch 2: the queue came back. Walk it with `next` and count what played, then
+        // retire the marker so later launches run nothing.
+        let _ = std::fs::remove_file(&marker);
         let mut playback = self.playback.borrow_mut();
         let view = playback.view(0);
         log::info!("queue self-check: restored the last queue ({} songs, index {}, shuffled {}) - the queue survived the kill", view.len, view.index, view.shuffled);
