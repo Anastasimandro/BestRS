@@ -260,31 +260,14 @@ export component Shell inherits FocusScope {
             }
         }
 
-        // The mini player's slot (07 §9): the floating pill above the tab bar, driven by
-        // the player state (task 20). It appears once a queue exists; tapping the pill
-        // opens Now Playing, and the two controls pause and skip without leaving the page.
-        // In release too: from task 20 this is the app's real bar, not a debug placeholder.
+        // The mini player's 68 dp band is reserved here, above the tab bar, so the
+        // content is laid out to end above the floating pill. The pill itself is a
+        // shell-level overlay (below, after the content) so a tap always reaches it even
+        // where a page's scrolling list draws under it — a slot inside this layout did
+        // receive drawing on top but lost the hit-test to the list underneath on device.
         if Player.has-queue: Rectangle {
             height: 68px;
             accessible-role: none;
-
-            MiniPlayer {
-                y: 4px;
-                x: root.safe-left + Palette.spacing-unit * 3;
-                width: parent.width - root.safe-left - root.safe-right - 2 * Palette.spacing-unit * 3;
-                height: parent.height - 12px;
-                state: ComponentState.normal;
-                artwork: Player.artwork;
-                title: Player.title;
-                artist: Player.artist;
-                playing: Player.playing;
-                play-label: Player.play-label;
-                pause-label: Player.pause-label;
-                next-label: Player.next-label;
-                open => { Player.open-now(); }
-                toggle-play => { Player.toggle-play(); }
-                next => { Player.next(); }
-            }
         }
 
         TabBar {
@@ -297,6 +280,27 @@ export component Shell inherits FocusScope {
                 Nav.tab-clicked(idx);
             }
         }
+    }
+
+    // The floating mini player (task 20): a shell-level overlay, declared after the content
+    // and the tab bar so it is the topmost hit target wherever it is drawn (see the 68 dp
+    // spacer above). It sits in that band, 8 dp above the tab bar (56 + safe-bottom).
+    if Player.has-queue: MiniPlayer {
+        x: root.safe-left + Palette.spacing-unit * 3;
+        width: parent.width - root.safe-left - root.safe-right - 2 * Palette.spacing-unit * 3;
+        height: 56px;
+        y: root.height - root.safe-bottom - 120px;
+        state: ComponentState.normal;
+        artwork: Player.artwork;
+        title: Player.title;
+        artist: Player.artist;
+        playing: Player.playing;
+        play-label: Player.play-label;
+        pause-label: Player.pause-label;
+        next-label: Player.next-label;
+        open => { Player.open-now(); }
+        toggle-play => { Player.toggle-play(); }
+        next => { Player.next(); }
     }
 
     // Now Playing (task 20): a full-screen overlay above the tabs, drawn last so it sits
