@@ -1,0 +1,465 @@
+// Now Playing, the mini player's surface and the queue sheet (task 20), in the Refine
+// identity: the artwork is the protagonist, its precomputed blur is the background, and
+// the chrome is almost invisible. Rust owns every value (02 §2): this file only lays the
+// state out and sends taps back as callbacks, and every string is an in-property filled
+// by tr! in the cdylib. Colours come only from Palette (07 §7.4).
+//
+// The background is computed once per track in Rust (`src/android/images.rs`, 07 §3): a
+// 64×64 triple-box blur the pipeline hands over as a `slint::Image`. Changing the track
+// changes that image, so "the background changes per track" is the pipeline's own key,
+// not a shader this file could not run (D6: Slint has no custom shaders).
+
+import { Palette } from "palette.slint";
+import { Typography } from "theme/typography.slint";
+import { IconButton, Glyph } from "components/common.slint";
+import { Slider } from "components/slider.slint";
+
+// One song of the queue, in the shape the sheet binds.
+export struct QueueItem {
+    title: string,
+    artist: string,
+    artwork: image,
+    current: bool,
+}
+
+// The player's shared state: the mini player's four values, the Now Playing overlay and
+// the queue sheet. Rust writes it (02 §2); the components read it and call back.
+export global Player {
+    in property <bool> has-queue: false;
+    in property <bool> playing: false;
+    in property <string> title;
+    in property <string> artist;
+    in property <image> artwork;    // the mini player's small cover
+    in property <image> cover;      // Now Playing's full cover
+    in property <image> background; // the precomputed blur of the current artwork (07 §3)
+    in property <string> position-label;
+    in property <string> duration-label;
+    // The seek bar, 0..1; the engine's position over the song's length.
+    in property <float> seek: 0.0;
+    in property <bool> shuffled: false;
+    in property <bool> repeat-on: false;
+    in property <bool> repeat-one: false;
+
+    // The overlay's own state. Rust keeps the truth so a track change cannot leave the
+    // sheet open over nothing.
+    in property <bool> now-open: false;
+    in property <bool> queue-open: false;
+    in property <[QueueItem]> queue;
+
+    // Labels from tr! in Rust; no English lives in a .slint file.
+    in property <string> play-label;
+    in property <string> pause-label;
+    in property <string> next-label;
+    in property <string> previous-label;
+    in property <string> shuffle-on-label;
+    in property <string> shuffle-off-label;
+    in property <string> repeat-off-label;
+    in property <string> repeat-all-label;
+    in property <string> repeat-one-label;
+    in property <string> open-label;
+    in property <string> close-label;
+    in property <string> queue-label;
+    in property <string> seek-label;
+
+    callback open-now();
+    callback close-now();
+    callback toggle-play();
+    callback next();
+    callback previous();
+    callback toggle-shuffle();
+    callback toggle-repeat();
+    callback seek-to(float);
+    callback open-queue();
+    callback close-queue();
+    // The queue sheet's drag let go (`from`, vertical distance in px, a row's height in px)
+    // and a row tapped. Rust rounds the distance to a place and moves the song.
+    callback queue-moved(int, float, float);
+    callback queue-tapped(int);
+}
+
+// One row of the queue sheet. The open left side plays the song; the grip on the right is
+// dragged to reorder. The grip's press is accepted, so the ListView does not scroll while
+// the finger moves a song.
+component QueueRow inherits Rectangle {
+    in property <QueueItem> item;
+    in property <int> index;
+    in property <string> handle-label;
+    callback clicked();
+    callback moved-by(int, float, float);
+
+    height: 56px;
+    accessible-role: none;
+
+    Rectangle {
+        x: 0; y: 0;
+        width: 100%; height: 100%;
+        background: Palette.control-fill;
+        opacity: play-touch.pressed || grip.pressed ? 0.7 : 0.0;
+        animate opacity { duration: 120ms; }
+    }
+
+    // The song playing is marked with the accent, as YouTube Music's queue does.
+    if root.item.current: Rectangle {
+        x: 0; y: 0;
+        width: 3px; height: 100%;
+        background: Palette.accent;
+    }
+
+    play-touch := TouchArea {
+        x: 0; y: 0;
+        width: parent.width - 48px;
+        height: 100%;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        x: 0; y: 0;
+        width: 100%; height: 100%;
+        padding-left: 12px;
+        padding-right: 0px;
+        spacing: 10px;
+        alignment: center;
+
+        Rectangle {
+            width: 40px; height: 40px;
+            border-radius: Palette.radius-s;
+            background: Palette.control-fill;
+            cross-axis-self-alignment: center;
+            Image {
+                width: 100%; height: 100%;
+                source: root.item.artwork;
+                image-fit: cover;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                color: root.item.current ? Palette.accent : Palette.text-primary;
+                font-size: Typography.body;
+                font-weight: Typography.body-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+            Text {
+                text: root.item.artist;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+
+        Rectangle {
+            width: 48px; height: 48px;
+            cross-axis-self-alignment: center;
+            Glyph {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                kind: 9;
+                tint: Palette.text-tertiary;
+            }
+            grip := TouchArea {
+                width: 100%; height: 100%;
+                accessible-role: button;
+                accessible-label: root.handle-label;
+                property <length> grab: 0px;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        self.grab = self.mouse-y;
+                        return EventResult.accept;
+                    }
+                    if (e.kind == PointerEventKind.up) {
+                        root.moved-by(root.index, (self.mouse-y - self.grab) / 1px, 56.0);
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+            }
+        }
+    }
+}
+
+// The queue sheet: a floating panel over the now-playing background (07 §3.4 reuses the
+// track's blur here). The list is virtualised, so a long queue costs a screenful.
+export component QueueSheet inherits Rectangle {
+    in property <length> safe-bottom: 0px;
+
+    width: 100%;
+    height: 100%;
+    accessible-role: none;
+
+    Image {
+        x: 0; y: 0;
+        width: 100%; height: 100%;
+        source: Player.background;
+        image-fit: cover;
+        accessible-role: none;
+    }
+
+    Rectangle {
+        x: 0; y: 0;
+        width: 100%; height: 100%;
+        background: Palette.surface-elevated;
+        opacity: 0.72;
+    }
+
+    panel := Rectangle {
+        x: 8px;
+        y: parent.height - self.height;
+        width: parent.width - 16px;
+        height: min(parent.height * 0.78, 560px);
+        border-radius: Palette.radius-l;
+        background: Palette.surface-elevated;
+        clip: true;
+
+        VerticalLayout {
+            padding-bottom: root.safe-bottom;
+            spacing: 0px;
+
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 8px;
+                padding-top: 12px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                Text {
+                    text: Player.queue-label;
+                    color: Palette.text-primary;
+                    font-size: Typography.title;
+                    font-weight: Typography.title-weight;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    wrap: no-wrap;
+                }
+                IconButton {
+                    kind: 4;
+                    label: Player.close-label;
+                    clicked => { Player.close-queue(); }
+                }
+            }
+
+            list := ListView {
+                width: 100%;
+                vertical-stretch: 1;
+                min-height: 0;
+                for entry[i] in Player.queue: QueueRow {
+                    width: 100%;
+                    item: entry;
+                    index: i;
+                    handle-label: Player.queue-label;
+                    clicked => { Player.queue-tapped(i); }
+                    moved-by(from, dy, row) => { Player.queue-moved(from, dy, row); }
+                }
+            }
+        }
+    }
+}
+
+// Now Playing: a full-screen overlay above the shell. Swipe down (or the chevron) closes
+// it; the queue button opens the sheet.
+export component NowPlaying inherits Rectangle {
+    in property <length> safe-top: 0px;
+    in property <length> safe-bottom: 0px;
+
+    width: 100%;
+    height: 100%;
+    background: Palette.background;
+    accessible-role: none;
+
+    // The track's own blurred artwork: the one thing that must change with the song (07 §3).
+    Image {
+        x: 0; y: 0;
+        width: 100%; height: 100%;
+        source: Player.background;
+        image-fit: cover;
+        accessible-role: none;
+    }
+
+    // A token-coloured scrim so the title and controls keep contrast over any cover. The
+    // only measure is opacity: no literal colour (07 §7.4).
+    Rectangle {
+        x: 0; y: 0;
+        width: 100%; height: 100%;
+        background: Palette.background;
+        opacity: 0.42;
+    }
+
+    // Swipe down to close (task 20). It sits under the controls, so a button keeps its tap;
+    // a pull on the empty space follows the finger and closes past the threshold.
+    property <length> start-y: 0px;
+    property <length> drag-y: 0px;
+    property <bool> pulling: false;
+    property <length> content-y: root.pulling ? root.drag-y : 0px;
+    animate content-y { duration: 220ms; easing: ease-out; }
+
+    swipe := TouchArea {
+        x: 0; y: 0;
+        width: 100%; height: 100%;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.pulling = true;
+                root.start-y = self.mouse-y;
+                root.drag-y = 0px;
+                return EventResult.accept;
+            }
+            if (e.kind == PointerEventKind.up) {
+                root.pulling = false;
+                if (root.drag-y > 120px) {
+                    Player.close-now();
+                }
+                root.drag-y = 0px;
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag-y = max(0px, self.mouse-y - root.start-y);
+            }
+        }
+    }
+
+    VerticalLayout {
+        y: root.content-y;
+        width: parent.width;
+        height: parent.height;
+        padding-top: root.safe-top + 8px;
+        padding-bottom: root.safe-bottom + 16px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 16px;
+
+        // Top bar: collapse on the left, the queue on the right.
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            IconButton {
+                kind: 16;
+                label: Player.close-label;
+                clicked => { Player.close-now(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            IconButton {
+                kind: 9;
+                label: Player.queue-label;
+                clicked => { Player.open-queue(); }
+            }
+        }
+
+        // The cover, as large as the free space allows, centred.
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0;
+            Rectangle {
+                width: min(parent.width, parent.height);
+                height: self.width;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: Palette.radius-l;
+                background: Palette.control-fill;
+                Image {
+                    width: 100%; height: 100%;
+                    source: Player.cover;
+                    image-fit: cover;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        Text {
+            text: Player.title;
+            color: Palette.text-primary;
+            font-size: Typography.title;
+            font-weight: Typography.title-weight;
+            horizontal-alignment: center;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+        Text {
+            text: Player.artist;
+            color: Palette.text-secondary;
+            font-size: Typography.subhead;
+            font-weight: Typography.subhead-weight;
+            horizontal-alignment: center;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+
+        Slider {
+            value: Player.seek;
+            label: Player.seek-label;
+            changed(r) => { Player.seek-to(r); }
+        }
+        HorizontalLayout {
+            Text {
+                text: Player.position-label;
+                color: Palette.text-secondary;
+                font-size: Typography.caption;
+                font-weight: Typography.caption-weight;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: Player.duration-label;
+                color: Palette.text-secondary;
+                font-size: Typography.caption;
+                font-weight: Typography.caption-weight;
+            }
+        }
+
+        // Shuffle, previous, play/pause, next, repeat.
+        HorizontalLayout {
+            alignment: center;
+            spacing: 14px;
+            IconButton {
+                kind: 13;
+                active: Player.shuffled;
+                label: Player.shuffled ? Player.shuffle-off-label : Player.shuffle-on-label;
+                clicked => { Player.toggle-shuffle(); }
+            }
+            IconButton {
+                kind: 12;
+                label: Player.previous-label;
+                clicked => { Player.previous(); }
+            }
+            Rectangle {
+                width: 72px; height: 72px;
+                border-radius: 36px;
+                background: big-play.pressed ? Palette.accent-pressed : Palette.accent;
+                accessible-role: button;
+                accessible-label: Player.playing ? Player.pause-label : Player.play-label;
+                Glyph {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    kind: Player.playing ? 1 : 0;
+                    tint: Palette.background;
+                }
+                big-play := TouchArea {
+                    clicked => { Player.toggle-play(); }
+                }
+            }
+            IconButton {
+                kind: 2;
+                label: Player.next-label;
+                clicked => { Player.next(); }
+            }
+            IconButton {
+                kind: Player.repeat-one ? 15 : 14;
+                active: Player.repeat-on;
+                label: Player.repeat-one ? Player.repeat-one-label : (Player.repeat-on ? Player.repeat-all-label : Player.repeat-off-label);
+                clicked => { Player.toggle-repeat(); }
+            }
+        }
+    }
+
+    // The queue sheet over everything, when it is open.
+    if Player.queue-open: QueueSheet {
+        safe-bottom: root.safe-bottom;
+    }
+}

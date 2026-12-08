@@ -2,6 +2,7 @@ import { Palette } from "palette.slint";
 import { Nav, TabRootPlaceholder, PushedPagePlaceholder } from "nav.slint";
 import { TabBar } from "components/tab-bar.slint";
 import { MiniPlayer } from "components/mini-player.slint";
+import { Player, NowPlaying } from "player.slint";
 import { ComponentGallery } from "components/gallery.slint";
 import { ComponentState } from "components/types.slint";
 import { Home, HomePage, TrackListPage } from "home.slint";
@@ -121,6 +122,8 @@ export component Shell inherits FocusScope {
     }
 
     VerticalLayout {
+        width: parent.width;
+        height: parent.height;
         // The tab's content: its root while the stack is empty, the top page above it.
         // Pages decide their own full-bleed later (07 §3.4's artwork headers); the
         // placeholder pages take the insets as padding.
@@ -238,11 +241,11 @@ export component Shell inherits FocusScope {
             }
         }
 
-        // The mini player's slot (07 §9: the TabBar's four tabs, the mini player above
-        // them): the floating pill of the Refine identity, now from the component
-        // library. Playback arrives with tasks 18-20; until then it only exists in
-        // debug, with the placeholder title and no callbacks wired.
-        if root.debug-controls: Rectangle {
+        // The mini player's slot (07 §9): the floating pill above the tab bar, driven by
+        // the player state (task 20). It appears once a queue exists; tapping the pill
+        // opens Now Playing, and the two controls pause and skip without leaving the page.
+        // In release too: from task 20 this is the app's real bar, not a debug placeholder.
+        if Player.has-queue: Rectangle {
             height: 68px;
             accessible-role: none;
 
@@ -252,12 +255,16 @@ export component Shell inherits FocusScope {
                 width: parent.width - root.safe-left - root.safe-right - 2 * Palette.spacing-unit * 3;
                 height: parent.height - 12px;
                 state: ComponentState.normal;
-                title: Nav.mini-player-label;
-                artist: "";
-                playing: false;
-                play-label: Nav.play-label;
-                pause-label: Nav.pause-label;
-                next-label: Nav.next-label;
+                artwork: Player.artwork;
+                title: Player.title;
+                artist: Player.artist;
+                playing: Player.playing;
+                play-label: Player.play-label;
+                pause-label: Player.pause-label;
+                next-label: Player.next-label;
+                open => { Player.open-now(); }
+                toggle-play => { Player.toggle-play(); }
+                next => { Player.next(); }
             }
         }
 
@@ -271,5 +278,17 @@ export component Shell inherits FocusScope {
                 Nav.tab-clicked(idx);
             }
         }
+    }
+
+    // Now Playing (task 20): a full-screen overlay above the tabs, drawn last so it sits
+    // over everything. It is not a page of a tab's stack — it belongs to the player, not
+    // to a tab — and Rust keeps the flag so a track change cannot leave it stranded.
+    if Player.now-open: NowPlaying {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        safe-top: root.safe-top;
+        safe-bottom: root.safe-bottom;
     }
 }

@@ -161,6 +161,97 @@ export component Glyph inherits Rectangle {
         width: 24px;
         height: 24px;
     }
+    // 12: previous — a left-pointing triangle with a bar on its left (the mirror of "next").
+    if root.kind == 12: Path {
+        commands: "M 19 5 L 9 12 L 19 19 Z";
+        fill: root.tint;
+        width: 24px;
+        height: 24px;
+    }
+    if root.kind == 12: Rectangle {
+        x: 5px; y: 5px;
+        width: 3px; height: 14px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    // 13: shuffle — two crossing lines with an arrowhead on each (task 20).
+    if root.kind == 13: Path {
+        commands: "M 3 7 L 8 7 L 16 17 L 20 17";
+        stroke: root.tint;
+        stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 13: Path {
+        commands: "M 3 17 L 8 17 L 16 7 L 20 7";
+        stroke: root.tint;
+        stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 13: Path {
+        commands: "M 17 4 L 20 7 L 17 10";
+        stroke: root.tint;
+        stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 13: Path {
+        commands: "M 17 14 L 20 17 L 17 20";
+        stroke: root.tint;
+        stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    // 14: repeat — two opposing arrows (task 20).
+    if root.kind == 14: Path {
+        commands: "M 6 8 L 18 8";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 14: Path {
+        commands: "M 15 5 L 18 8 L 15 11";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 14: Path {
+        commands: "M 6 16 L 18 16";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 14: Path {
+        commands: "M 9 13 L 6 16 L 9 19";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    // 15: repeat one — the repeat arrows with a "1" between them (task 20).
+    if root.kind == 15: Path {
+        commands: "M 6 8 L 18 8";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 15: Path {
+        commands: "M 15 5 L 18 8 L 15 11";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 15: Path {
+        commands: "M 6 16 L 18 16";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 15: Path {
+        commands: "M 9 13 L 6 16 L 9 19";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 15: Path {
+        commands: "M 12 10 L 12 14";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    // 16: a downward chevron, to collapse Now Playing (task 20).
+    if root.kind == 16: Path {
+        commands: "M 6 9 L 12 15 L 18 9";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
 }
 
 // A 48 dp square button with a glyph. 07 §10: the target is never smaller than this.
@@ -170,6 +261,9 @@ export component IconButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> accent: false;
     in property <bool> highlighted: false;
+    // A toggle that is on (shuffle, repeat): the glyph takes the accent, the button keeps
+    // its quiet fill, so it reads as active without the weight of a filled button.
+    in property <bool> active: false;
     callback clicked();
 
     width: 48px;
@@ -184,7 +278,7 @@ export component IconButton inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         kind: root.kind;
-        tint: root.accent ? Palette.background : Palette.text-primary;
+        tint: root.accent ? Palette.background : (root.active ? Palette.accent : Palette.text-primary);
     }
 
     touch := TouchArea {

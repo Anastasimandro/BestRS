@@ -9,6 +9,7 @@ import { Collection, Artist } from "collection.slint";
 import { LibraryPage, Library } from "library.slint";
 import { Settings } from "settings.slint";
 import { GalleryText } from "components/gallery-text.slint";
+import { Player } from "player.slint";
 
 // Re-exported so the generated Rust API carries the globals: android_main reaches
 // `window.global::<Palette>()` to write the tokens (07 §7.3), `window.global::<Nav>()`
@@ -18,8 +19,9 @@ import { GalleryText } from "components/gallery-text.slint";
 // `window.global::<Collection>()`/`window.global::<Artist>()` to fill task 15's
 // album/playlist and artist pages, and `window.global::<GalleryText>()` to fill task 10's
 // gallery labels. An import alone keeps them inside the .slint world — task 08's build
-// caught it.
-export { Palette, Typography, Nav, Home, Explore, Search, Collection, Artist, Library, Settings, GalleryText }
+// caught it. `Player` (task 20) is re-exported the same way, so `android_main` reaches the
+// mini player's, Now Playing's and the queue sheet's state.
+export { Palette, Typography, Nav, Home, Explore, Search, Collection, Artist, Library, Settings, GalleryText, Player }
 
 // The window around the shell (task 09). Its only jobs are the ones only the Window
 // element can do: the safe-area insets the backend reports (the shell's padding), the

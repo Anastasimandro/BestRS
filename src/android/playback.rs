@@ -60,14 +60,19 @@ struct Session {
     duration_ms: u64,
 }
 
-/// The state the controller reads for the (future) now-playing UI: the song playing and
-/// how the queue is set. The page and the mini player are task 20's; this is only what
-/// they will bind.
+/// The state the controller reads for the now-playing UI (task 20): the song playing and
+/// how the queue is set. The controller adds `playing` from the audio status, which this
+/// state does not own.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct PlaybackView {
     pub has_queue: bool,
     pub title: String,
     pub artist: String,
+    /// A cover URL for the current song (the pipeline asks the CDN for a 640 px copy and
+    /// the 64×64 blur from it), or `None` before a track.
+    pub artwork: Option<String>,
+    /// The engine is playing (set by the controller from `AudioStatus::playing`).
+    pub playing: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
     pub index: usize,
@@ -77,6 +82,17 @@ pub struct PlaybackView {
     pub repeat_on: bool,
     /// Repeat One: the button shows the "1".
     pub repeat_one: bool,
+}
+
+/// One song of the queue, in the shape the queue sheet binds (task 20).
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueueItemView {
+    pub title: String,
+    pub artist: String,
+    /// A 96 px cover URL for the row, or `None` when YouTube sent no artwork.
+    pub artwork: Option<String>,
+    /// This is the song playing: the sheet marks it.
+    pub current: bool,
 }
 
 /// The Android play queue and everything around it. See the module doc.
@@ -203,6 +219,32 @@ impl Playback {
         self.queue.toggle_shuffle();
         self.clear_staged();
         self.prefetch_req().into_iter().collect()
+    }
+
+    /// The queue sheet's drag (task 20): song `from` let go on the row `to`. The song
+    /// playing goes on playing wherever it lands; the prefetch follows the new next.
+    /// `Queue::move_track` takes the gap between songs counted before the move, so a song
+    /// moved down needs the gap after it. An out-of-range or no-op move returns nothing.
+    pub fn move_to(&mut self, from: usize, to: usize) -> Vec<Req> {
+        let len = self.queue.tracks.len();
+        if from >= len || to >= len {
+            return Vec::new();
+        }
+        let gap = if to > from { to + 1 } else { to };
+        if !self.queue.move_track(from, gap) {
+            return Vec::new();
+        }
+        self.clear_staged();
+        self.prefetch_req().into_iter().collect()
+    }
+
+    /// The queue sheet's tap (task 20): play the song at `index`, starting it now.
+    pub fn jump_to(&mut self, index: usize) -> Vec<Req> {
+        if index >= self.queue.tracks.len() {
+            return Vec::new();
+        }
+        self.queue.index = Some(index);
+        self.start_current(Duration::ZERO, true)
     }
 
     /// The Repeat button: Off -> All -> One -> Off.
@@ -354,6 +396,8 @@ impl Playback {
             has_queue: current.is_some(),
             title: current.map_or_else(String::new, |t| t.title.clone()),
             artist: current.map_or_else(String::new, |t| t.artist_line()),
+            artwork: current.and_then(|t| crate::model::pick(&t.thumbs, 640).map(|url| crate::model::sized(url, 640))),
+            playing: false,
             position_ms,
             duration_ms: self.duration_ms,
             index: self.queue.index.unwrap_or(0),
@@ -362,6 +406,23 @@ impl Playback {
             repeat_on: self.queue.repeat != Repeat::Off,
             repeat_one: self.queue.repeat == Repeat::One,
         }
+    }
+
+    /// The queue as the sheet draws it (task 20): every song, the one playing marked.
+    /// The list is built on the UI thread from state only; no network and no audio.
+    pub fn queue_items(&self) -> Vec<QueueItemView> {
+        let current = self.queue.index;
+        self.queue
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| QueueItemView {
+                title: t.title.clone(),
+                artist: t.artist_line(),
+                artwork: crate::model::pick(&t.thumbs, 96).map(|url| crate::model::sized(url, 96)),
+                current: Some(i) == current,
+            })
+            .collect()
     }
 
     // ------------------------------------------------------------------------ internals
@@ -577,5 +638,40 @@ mod tests {
         let reqs = p.on_play_queue(&Target::Playlist("PL".into()), songs(3));
         assert!(reqs.is_empty(), "a #2 answer does not start over what was asked");
         assert!(p.playing_track().is_none());
+    }
+
+    #[test]
+    fn the_queue_sheet_moves_a_song_and_keeps_the_one_playing() {
+        let mut p = Playback::new();
+        started(&mut p, 5, false);
+        p.next_track(); // now playing "1"
+        // Drag the first song down below the one playing (to index 2).
+        let _ = p.move_to(0, 2);
+        let ids: Vec<String> = p.queue.tracks.iter().map(|t| t.id.clone()).collect();
+        assert_eq!(ids, ["1", "2", "0", "3", "4"]);
+        assert_eq!(p.playing_track().unwrap().id, "1", "the song playing stays playing");
+        assert!(p.move_to(1, 1).is_empty(), "a no-op move changes nothing");
+        assert!(p.move_to(9, 0).is_empty(), "an out-of-range move changes nothing");
+    }
+
+    #[test]
+    fn the_queue_sheet_marks_the_song_playing() {
+        let mut p = Playback::new();
+        started(&mut p, 3, false);
+        let items = p.queue_items();
+        assert_eq!(items.len(), 3);
+        assert!(items[0].current, "the first song is the one playing");
+        assert!(!items[1].current);
+        assert_eq!(items[0].title, "Song 0");
+    }
+
+    #[test]
+    fn a_queue_row_tap_plays_that_song() {
+        let mut p = Playback::new();
+        started(&mut p, 4, false);
+        let reqs = p.jump_to(2);
+        assert_eq!(played(&reqs).as_deref(), Some("2"));
+        assert_eq!(p.playing_track().unwrap().id, "2");
+        assert!(p.jump_to(9).is_empty(), "an out-of-range tap does nothing");
     }
 }

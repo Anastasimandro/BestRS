@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 
 use crossbeam_channel::Receiver;
 
-use crate::android_playback::{Playback, PlaybackView};
+use crate::android_playback::{Playback, PlaybackView, QueueItemView};
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Collection, Library, Req, Resp, SearchResults};
 use crate::model::{Card, Shelf, ShelfKind, Target, Thumb, Track};
@@ -333,6 +333,11 @@ fn duration_label(seconds: Option<u32>) -> String {
     } else {
         format!("{}:{:02}", seconds / 60, seconds % 60)
     }
+}
+
+/// A millisecond time for the Now Playing bar, in the same shape as the rows' durations.
+pub fn format_time(ms: u64) -> String {
+    duration_label(Some((ms / 1000) as u32))
 }
 
 /// Home's fixed strings, through `tr!` (the `.slint` file carries no English).
@@ -2114,6 +2119,44 @@ pub fn detail_labels() -> DetailLabels {
     }
 }
 
+/// The player's fixed strings (task 20), through `tr!` like every other label the app
+/// shows. The Now Playing overlay, the mini player and the queue sheet read them; the
+/// shuffle and repeat lines describe the *action* and the *current mode* respectively,
+/// so the component can pick by state without inventing text.
+pub struct PlayerLabels {
+    pub play: &'static str,
+    pub pause: &'static str,
+    pub next: &'static str,
+    pub previous: &'static str,
+    pub shuffle_on: &'static str,
+    pub shuffle_off: &'static str,
+    pub repeat_off: &'static str,
+    pub repeat_all: &'static str,
+    pub repeat_one: &'static str,
+    pub open: &'static str,
+    pub close: &'static str,
+    pub queue: &'static str,
+    pub seek: &'static str,
+}
+
+pub fn player_labels() -> PlayerLabels {
+    PlayerLabels {
+        play: crate::tr!("ui-play"),
+        pause: crate::tr!("ui-pause"),
+        next: crate::tr!("ui-next"),
+        previous: crate::tr!("player-previous-song"),
+        shuffle_on: crate::tr!("player-shuffle-on"),
+        shuffle_off: crate::tr!("player-shuffle-off"),
+        repeat_off: crate::tr!("player-repeat-off"),
+        repeat_all: crate::tr!("player-repeat-all"),
+        repeat_one: crate::tr!("player-repeat-one"),
+        open: crate::tr!("ui-open-now-playing"),
+        close: crate::tr!("ui-close-now-playing"),
+        queue: crate::tr!("ui-queue"),
+        seek: crate::tr!("ui-seek"),
+    }
+}
+
 /// The bridge (task 11): the backend's answers drained on the UI thread, Home mapped to
 /// [`HomeView`], and the 5,000-row probe that proves the virtualised list.
 ///
@@ -2459,9 +2502,50 @@ impl Controller {
     }
 
     /// The song playing and the queue's shape, for the now-playing and mini-player surfaces
-    /// (task 20 binds it). The position is read live off the engine.
+    /// (task 20 binds it). The position is read live off the engine, and whether it is
+    /// playing comes from the audio status (`Playback` does not own the device).
     pub fn playback(&self) -> PlaybackView {
-        self.playback.borrow().view(self.position_ms())
+        let mut view = self.playback.borrow().view(self.position_ms());
+        view.playing = self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed);
+        view
+    }
+
+    // -------------------------------------------------------- task 20: now playing
+
+    /// The queue sheet's songs (task 20): every song, the one playing marked.
+    pub fn queue(&self) -> Vec<QueueItemView> {
+        self.playback.borrow().queue_items()
+    }
+
+    /// The queue sheet's drag: the song moved, the one playing still playing. The prefetch
+    /// follows the new next song and the new order is saved, so a kill keeps it.
+    pub fn move_queue(&self, from: i32, to: i32) {
+        if from < 0 || to < 0 {
+            return;
+        }
+        let reqs = self.playback.borrow_mut().move_to(from as usize, to as usize);
+        self.run(reqs);
+    }
+
+    /// The queue sheet's tap: play the song at `index`.
+    pub fn play_queue_item(&self, index: i32) {
+        if index < 0 {
+            return;
+        }
+        let reqs = self.playback.borrow_mut().jump_to(index as usize);
+        self.run(reqs);
+    }
+
+    /// The Now Playing seek slider moved: seek to `ratio` (0..1) of the song. The engine
+    /// reports the new position; nothing is stored here.
+    pub fn seek_ratio(&self, ratio: f64) {
+        let duration = self.duration_ms();
+        if duration == 0 {
+            return;
+        }
+        let at = (ratio.clamp(0.0, 1.0) * duration as f64) as u64;
+        use crate::audio::AudioCmd;
+        self.audio.send(AudioCmd::Seek(std::time::Duration::from_millis(at)));
     }
 
     /// Sends the requests one playback operation returned, installing each play's generation

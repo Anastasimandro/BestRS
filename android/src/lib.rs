@@ -222,6 +222,11 @@ fn android_main(app: slint::android::AndroidApp) {
     // anything is drawn.
     let battery_exempt = Rc::new(std::cell::Cell::new(ytm_rs::android::platform::battery_exempt()));
 
+    // Task 20: whether the Now Playing overlay and the queue sheet are open. The truth
+    // lives here, not in a Slint property, so a republish cannot lose it (02 §2).
+    let now_open = Rc::new(std::cell::Cell::new(false));
+    let queue_open = Rc::new(std::cell::Cell::new(false));
+
     // Task 09: the shell's navigation. The state lives in the controller (02 §2) and
     // these bindings only move it across: a callback mutates the controller and then
     // writes what changed into the Nav global, which the .slint side only reads. The
@@ -251,6 +256,11 @@ fn android_main(app: slint::android::AndroidApp) {
     // Task 10's gallery strings. They are read once, before the window runs; the
     // page itself is only pushed by the debug probe below (release never reaches it).
     apply_gallery(&window);
+
+    // Task 20: the player's fixed strings (the mini player, Now Playing and the queue
+    // sheet). Read once, like every other page's labels; the live state is published by
+    // `publish_player`.
+    apply_player_labels(&window);
 
     // Task 11's Home strings. The feed's own titles come from YouTube Music; these are
     // the app's words for the retry, the empty state and the debug stress probe.
@@ -882,6 +892,151 @@ fn android_main(app: slint::android::AndroidApp) {
         }
     }
 
+    // Task 20: the player. The mini player, the Now Playing overlay and the queue sheet
+    // all drive the one controller. A control call republishes at once, so the finger sees
+    // its effect in the next frame (the < 100 ms of the task); the queue sheet's drag and
+    // tap rebuild the queue model too.
+    if let (Some(controller), Some(images)) = (controller.as_ref(), images.as_ref()) {
+        publish_player(&window, controller, images, false, false);
+        publish_player_queue(&window, controller, images);
+
+        // A small helper is not possible without naming the controller type in a closure
+        // signature (it lives in a private module), so each control is written out; the
+        // shape is the same: mutate, then publish the player state.
+        {
+            let (controller, images, weak, now) = (controller.clone(), images.clone(), window.as_weak(), now_open.clone());
+            window.global::<Player>().on_open_now(move || {
+                now.set(true);
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), false);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_close_now(move || {
+                now.set(false);
+                queue.set(false);
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_toggle_play(move || {
+                controller.toggle_play();
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_next(move || {
+                controller.play_next();
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                    publish_player_queue(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_previous(move || {
+                controller.play_prev();
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                    publish_player_queue(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_toggle_shuffle(move || {
+                controller.toggle_shuffle();
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                    publish_player_queue(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_toggle_repeat(move || {
+                controller.toggle_repeat();
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_seek_to(move |ratio| {
+                controller.seek_ratio(ratio as f64);
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_open_queue(move || {
+                queue.set(true);
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                    publish_player_queue(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_close_queue(move || {
+                queue.set(false);
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_queue_tapped(move |index| {
+                controller.play_queue_item(index);
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                    publish_player_queue(&window, &controller, &images);
+                }
+            });
+        }
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_queue_moved(move |from, dy, row| {
+                // The distance the finger moved over a row's height, rounded, is how many
+                // places the song travelled; Rust clamps it to the queue.
+                let from = from.max(0);
+                let steps = if row > 0.0 { (dy / row).round() as i64 } else { 0 };
+                let len = controller.playback().len as i64;
+                let to = (i64::from(from) + steps).clamp(0, (len - 1).max(0));
+                controller.move_queue(from, to as i32);
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                    publish_player_queue(&window, &controller, &images);
+                }
+            });
+        }
+    }
+
     // Task 17: the Settings page. The live copy is the `settings` Rc above; a change is
     // saved at once and a theme or mode change re-applies the Palette in the same tap
     // (07 §7.3). The account and battery state are republished with it.
@@ -1027,6 +1182,10 @@ fn android_main(app: slint::android::AndroidApp) {
         let weak = window.as_weak();
         let settings_store = settings.clone();
         let battery = battery_exempt.clone();
+        // Task 20: the overlay flags, so the player state is published with the truth about
+        // whether Now Playing and the queue sheet are open.
+        let now_state = now_open.clone();
+        let queue_state = queue_open.clone();
         let timer = slint::Timer::default();
         // Artwork arrives in bursts (six downloads at a time). Republishing the Home
         // model per picture would replace the shelves under the finger, so a burst is
@@ -1046,9 +1205,9 @@ fn android_main(app: slint::android::AndroidApp) {
             }
             let artwork_ready =
                 artwork_pending && artwork_quiet_since.elapsed() >= Duration::from_millis(250);
-            if changed || artwork_ready {
-                artwork_pending = false;
-                if let Some(window) = weak.upgrade() {
+            if let Some(window) = weak.upgrade() {
+                if changed || artwork_ready {
+                    artwork_pending = false;
                     publish_home(&window, &controller, &images);
                     publish_explore(&window, &controller, &images);
                     publish_search(&window, &controller, &images);
@@ -1058,6 +1217,13 @@ fn android_main(app: slint::android::AndroidApp) {
                     // The account row of Settings follows `Resp::LoggedIn`; this keeps it
                     // in step with the rest of the UI.
                     publish_settings(&window, &settings_store.borrow(), signed_in(Some(&controller)), battery.get(), "");
+                }
+                // Task 20: the player's clock advances every tick while the mini player or
+                // Now Playing is on screen; the queue list is rebuilt only when something
+                // actually changed, so a long queue is not remade 30 times a second.
+                publish_player(&window, &controller, &images, now_state.get(), queue_state.get());
+                if changed || artwork_ready {
+                    publish_player_queue(&window, &controller, &images);
                 }
             }
         });
@@ -1274,6 +1440,82 @@ fn apply_gallery(window: &MainWindow) {
     let tabs: Vec<slint::SharedString> =
         ytm_rs::android::controller::tab_labels().iter().map(|s| slint::SharedString::from(*s)).collect();
     gallery.set_tab_labels(slint::ModelRc::new(slint::VecModel::from(tabs)));
+}
+
+/// Task 20: the player's fixed strings (the mini player, Now Playing and the queue sheet),
+/// through `tr!` in the shared library like every other label.
+fn apply_player_labels(window: &MainWindow) {
+    let labels = ytm_rs::android::controller::player_labels();
+    let p = window.global::<Player>();
+    p.set_play_label(labels.play.into());
+    p.set_pause_label(labels.pause.into());
+    p.set_next_label(labels.next.into());
+    p.set_previous_label(labels.previous.into());
+    p.set_shuffle_on_label(labels.shuffle_on.into());
+    p.set_shuffle_off_label(labels.shuffle_off.into());
+    p.set_repeat_off_label(labels.repeat_off.into());
+    p.set_repeat_all_label(labels.repeat_all.into());
+    p.set_repeat_one_label(labels.repeat_one.into());
+    p.set_open_label(labels.open.into());
+    p.set_close_label(labels.close.into());
+    p.set_queue_label(labels.queue.into());
+    p.set_seek_label(labels.seek.into());
+}
+
+/// Task 20: writes the player's live state into the `Player` global — the mini player's
+/// four values, the Now Playing cover and background, and the seek bar. The cover and the
+/// background come from the image pipeline; the background is the 64×64 precomputed blur
+/// of 07 §3, keyed by this track's artwork, so it changes with the song for zero per-frame
+/// cost (D6: Slint cannot run the blur itself).
+fn publish_player(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+    now_open: bool,
+    queue_open: bool,
+) {
+    let view = controller.playback();
+    let p = window.global::<Player>();
+    p.set_has_queue(view.has_queue);
+    p.set_playing(view.playing);
+    p.set_title(view.title.as_str().into());
+    p.set_artist(view.artist.as_str().into());
+    // The overlay and the sheet only exist while there is something to show.
+    p.set_now_open(now_open && view.has_queue);
+    p.set_queue_open(queue_open && now_open && view.has_queue);
+    let mut cache = HashMap::new();
+    let url = view.artwork.as_deref();
+    p.set_artwork(cached_artwork(&mut cache, images, url, 96));
+    p.set_cover(cached_artwork(&mut cache, images, url, 640));
+    p.set_background(cached_artwork(&mut cache, images, url, 0));
+    let duration = view.duration_ms.max(1);
+    p.set_seek((view.position_ms as f32 / duration as f32).clamp(0.0, 1.0));
+    p.set_position_label(ytm_rs::android::controller::format_time(view.position_ms).into());
+    p.set_duration_label(ytm_rs::android::controller::format_time(view.duration_ms).into());
+    p.set_shuffled(view.shuffled);
+    p.set_repeat_on(view.repeat_on);
+    p.set_repeat_one(view.repeat_one);
+}
+
+/// Task 20: rebuilds the queue sheet's model from the controller. Called when the queue
+/// actually changed (a track, a move, a radio top-up), never every tick.
+fn publish_player_queue(
+    window: &MainWindow,
+    controller: &ytm_rs::android::controller::Controller,
+    images: &ytm_rs::android::images::ImagePipeline,
+) {
+    let items = controller.queue();
+    let mut cache = HashMap::new();
+    let rows: Vec<QueueItem> = items
+        .iter()
+        .map(|item| QueueItem {
+            title: item.title.as_str().into(),
+            artist: item.artist.as_str().into(),
+            artwork: cached_artwork(&mut cache, images, item.artwork.as_deref(), 96),
+            current: item.current,
+        })
+        .collect();
+    window.global::<Player>().set_queue(ModelRc::new(VecModel::from(rows)));
 }
 
 /// Writes the controller's Home view into the `Home` global (task 11). Each card and row

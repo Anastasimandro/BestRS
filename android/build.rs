@@ -20,6 +20,8 @@ fn main() {
     // Settings: account, playback, quality, downloads, appearance, battery, about and
     // licences (task 17).
     let settings_slint = manifest_dir.join("../ui/android/settings.slint");
+    // Now Playing, the mini player's binding and the queue sheet (task 20).
+    let player_slint = manifest_dir.join("../ui/android/player.slint");
     let components_dir = manifest_dir.join("../ui/android/components");
     let theme_dir = manifest_dir.join("../ui/android/theme");
     let fonts_dir = manifest_dir.join("../assets/fonts");
@@ -34,6 +36,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", collection_slint.display());
     println!("cargo:rerun-if-changed={}", library_slint.display());
     println!("cargo:rerun-if-changed={}", settings_slint.display());
+    println!("cargo:rerun-if-changed={}", player_slint.display());
     // The component library (task 10): every file under ui/android/components.
     println!("cargo:rerun-if-changed={}", components_dir.display());
     // The typography global and the Inter cuts it embed (task 08).
