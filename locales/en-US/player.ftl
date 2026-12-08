@@ -59,3 +59,8 @@ player-sleep-timer = Sleep timer
 player-sleep-off = Off
 player-sleep-minutes = { $minutes } min
 player-sleep-song-end = End of song
+
+### Task 20: the queue sheet's reorder buttons. A phone reorders with taps, not a drag: a
+### scrolling list keeps drags for scrolling, so each row moves with these two buttons.
+player-move-up = Move up
+player-move-down = Move down

@@ -1021,14 +1021,10 @@ fn android_main(app: slint::android::AndroidApp) {
         {
             let (controller, images, weak, now, queue) =
                 (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
-            window.global::<Player>().on_queue_moved(move |from, dy, row| {
-                // The distance the finger moved over a row's height, rounded, is how many
-                // places the song travelled; Rust clamps it to the queue.
-                let from = from.max(0);
-                let steps = if row > 0.0 { (dy / row).round() as i64 } else { 0 };
-                let len = controller.playback().len as i64;
-                let to = (i64::from(from) + steps).clamp(0, (len - 1).max(0));
-                controller.move_queue(from, to as i32);
+            window.global::<Player>().on_queue_moved(move |from, to| {
+                // One place up or down; the controller clamps to the queue and does
+                // nothing when the move would not change anything.
+                controller.move_queue(from, to);
                 if let Some(window) = weak.upgrade() {
                     publish_player(&window, &controller, &images, now.get(), queue.get());
                     publish_player_queue(&window, &controller, &images);
@@ -1461,6 +1457,8 @@ fn apply_player_labels(window: &MainWindow) {
     p.set_close_label(labels.close.into());
     p.set_queue_label(labels.queue.into());
     p.set_seek_label(labels.seek.into());
+    p.set_move_up_label(labels.move_up.into());
+    p.set_move_down_label(labels.move_down.into());
 }
 
 /// Task 20: writes the player's live state into the `Player` global — the mini player's

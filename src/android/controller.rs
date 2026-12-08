@@ -2137,6 +2137,8 @@ pub struct PlayerLabels {
     pub close: &'static str,
     pub queue: &'static str,
     pub seek: &'static str,
+    pub move_up: &'static str,
+    pub move_down: &'static str,
 }
 
 pub fn player_labels() -> PlayerLabels {
@@ -2154,6 +2156,8 @@ pub fn player_labels() -> PlayerLabels {
         close: crate::tr!("ui-close-now-playing"),
         queue: crate::tr!("ui-queue"),
         seek: crate::tr!("ui-seek"),
+        move_up: crate::tr!("player-move-up"),
+        move_down: crate::tr!("player-move-down"),
     }
 }
 

@@ -252,6 +252,12 @@ export component Glyph inherits Rectangle {
         stroke: root.tint; stroke-width: 2px;
         width: 24px; height: 24px;
     }
+    // 17: an upward chevron, to move a queue row up (task 20).
+    if root.kind == 17: Path {
+        commands: "M 6 15 L 12 9 L 18 15";
+        stroke: root.tint; stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
 }
 
 // A 48 dp square button with a glyph. 07 §10: the target is never smaller than this.

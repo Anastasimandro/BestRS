@@ -61,6 +61,8 @@ export global Player {
     in property <string> close-label;
     in property <string> queue-label;
     in property <string> seek-label;
+    in property <string> move-up-label;
+    in property <string> move-down-label;
 
     callback open-now();
     callback close-now();
@@ -72,21 +74,23 @@ export global Player {
     callback seek-to(float);
     callback open-queue();
     callback close-queue();
-    // The queue sheet's drag let go (`from`, vertical distance in px, a row's height in px)
-    // and a row tapped. Rust rounds the distance to a place and moves the song.
-    callback queue-moved(int, float, float);
+    // A queue row's reorder button: move the song at `from` to `to`. Rust clamps and, if
+    // the move changes anything, applies it. Taps, not a drag: a ListView keeps drags for
+    // scrolling, so the reliable reorder on a phone is a pair of buttons per row.
+    callback queue-moved(int, int);
     callback queue-tapped(int);
 }
 
-// One row of the queue sheet. The open left side plays the song; the grip on the right is
-// dragged to reorder. The grip's press is accepted, so the ListView does not scroll while
-// the finger moves a song.
+// One row of the queue sheet. The open left side plays the song; the two chevrons on the
+// right move it up or down. They are taps, not a drag: a ListView keeps drags for
+// scrolling, so buttons are the reliable reorder on a phone.
 component QueueRow inherits Rectangle {
     in property <QueueItem> item;
     in property <int> index;
-    in property <string> handle-label;
+    in property <string> up-label;
+    in property <string> down-label;
     callback clicked();
-    callback moved-by(int, float, float);
+    callback move-to(int);
 
     height: 56px;
     accessible-role: none;
@@ -95,7 +99,7 @@ component QueueRow inherits Rectangle {
         x: 0; y: 0;
         width: 100%; height: 100%;
         background: Palette.control-fill;
-        opacity: play-touch.pressed || grip.pressed ? 0.7 : 0.0;
+        opacity: play-touch.pressed || up-touch.pressed || down-touch.pressed ? 0.7 : 0.0;
         animate opacity { duration: 120ms; }
     }
 
@@ -108,7 +112,7 @@ component QueueRow inherits Rectangle {
 
     play-touch := TouchArea {
         x: 0; y: 0;
-        width: parent.width - 48px;
+        width: parent.width - 88px;
         height: 100%;
         clicked => { root.clicked(); }
     }
@@ -156,32 +160,37 @@ component QueueRow inherits Rectangle {
             }
         }
 
+        // Move up (kind 17) / down (kind 16), two 40×48 dp tap targets.
         Rectangle {
-            width: 48px; height: 48px;
+            width: 40px; height: 48px;
             cross-axis-self-alignment: center;
             Glyph {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                kind: 9;
-                tint: Palette.text-tertiary;
+                kind: 17;
+                tint: up-touch.pressed ? Palette.accent : Palette.text-tertiary;
             }
-            grip := TouchArea {
+            up-touch := TouchArea {
                 width: 100%; height: 100%;
                 accessible-role: button;
-                accessible-label: root.handle-label;
-                property <length> grab: 0px;
-                pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down) {
-                        self.grab = self.mouse-y;
-                        return EventResult.accept;
-                    }
-                    if (e.kind == PointerEventKind.up) {
-                        root.moved-by(root.index, (self.mouse-y - self.grab) / 1px, 56.0);
-                        return EventResult.accept;
-                    }
-                    // Keep the pointer: the ListView must not scroll while a song is dragged.
-                    return EventResult.accept;
-                }
+                accessible-label: root.up-label;
+                clicked => { root.move-to(root.index - 1); }
+            }
+        }
+        Rectangle {
+            width: 40px; height: 48px;
+            cross-axis-self-alignment: center;
+            Glyph {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                kind: 16;
+                tint: down-touch.pressed ? Palette.accent : Palette.text-tertiary;
+            }
+            down-touch := TouchArea {
+                width: 100%; height: 100%;
+                accessible-role: button;
+                accessible-label: root.down-label;
+                clicked => { root.move-to(root.index + 1); }
             }
         }
     }
@@ -254,9 +263,10 @@ export component QueueSheet inherits Rectangle {
                     width: parent.width;
                     item: entry;
                     index: i;
-                    handle-label: Player.queue-label;
+                    up-label: Player.move-up-label;
+                    down-label: Player.move-down-label;
                     clicked => { Player.queue-tapped(i); }
-                    moved-by(from, dy, row) => { Player.queue-moved(from, dy, row); }
+                    move-to(target) => { Player.queue-moved(i, target); }
                 }
             }
         }
