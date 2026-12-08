@@ -179,7 +179,8 @@ component QueueRow inherits Rectangle {
                         root.moved-by(root.index, (self.mouse-y - self.grab) / 1px, 56.0);
                         return EventResult.accept;
                     }
-                    return EventResult.reject;
+                    // Keep the pointer: the ListView must not scroll while a song is dragged.
+                    return EventResult.accept;
                 }
             }
         }
@@ -250,7 +251,7 @@ export component QueueSheet inherits Rectangle {
                 vertical-stretch: 1;
                 min-height: 0;
                 for entry[i] in Player.queue: QueueRow {
-                    width: 100%;
+                    width: parent.width;
                     item: entry;
                     index: i;
                     handle-label: Player.queue-label;
@@ -339,7 +340,6 @@ export component NowPlaying inherits Rectangle {
 
         // Top bar: collapse on the left, the queue on the right.
         HorizontalLayout {
-            alignment: center;
             spacing: 8px;
             IconButton {
                 kind: 16;
