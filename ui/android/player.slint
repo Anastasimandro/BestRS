@@ -11,6 +11,7 @@
 
 import { Palette } from "palette.slint";
 import { Typography } from "theme/typography.slint";
+import { ListView } from "std-widgets.slint";
 import { IconButton, Glyph } from "components/common.slint";
 import { Slider } from "components/slider.slint";
 
@@ -217,7 +218,6 @@ export component QueueSheet inherits Rectangle {
         border-radius: Palette.radius-l;
         background: Palette.surface-elevated;
         clip: true;
-
         VerticalLayout {
             padding-bottom: root.safe-bottom;
             spacing: 0px;
