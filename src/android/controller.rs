@@ -2507,6 +2507,13 @@ impl Controller {
     pub fn playback(&self) -> PlaybackView {
         let mut view = self.playback.borrow().view(self.position_ms());
         view.playing = self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed);
+        // The engine reports the decoded length once it has one; prefer it so the seek bar
+        // and the time labels match the media, and fall back to the track's metadata
+        // before a stream is open.
+        let duration = self.duration_ms();
+        if duration > 0 {
+            view.duration_ms = duration;
+        }
         view
     }
 
@@ -2537,9 +2544,10 @@ impl Controller {
     }
 
     /// The Now Playing seek slider moved: seek to `ratio` (0..1) of the song. The engine
-    /// reports the new position; nothing is stored here.
+    /// reports the new position; nothing is stored here. The denominator is the one the
+    /// slider was drawn with (`playback().duration_ms`), so the mapping is exact.
     pub fn seek_ratio(&self, ratio: f64) {
-        let duration = self.duration_ms();
+        let duration = self.playback().duration_ms;
         if duration == 0 {
             return;
         }

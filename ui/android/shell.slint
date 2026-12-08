@@ -65,6 +65,9 @@ export component Shell inherits FocusScope {
     // once and never outlasts the window.
     property <bool> back-down: false;
     property <bool> back-twin: false;
+    // A Back that dismisses the Now Playing overlay (or its queue sheet first) instead of
+    // the page stack: committed on the release, like the nav pop above.
+    property <bool> back-overlay: false;
     twin-guard := Timer {
         interval: 60ms;
         running: root.back-twin;
@@ -91,6 +94,12 @@ export component Shell inherits FocusScope {
                 // The twin of a Back already committed: consume it without acting again.
                 return accept;
             }
+            // Now Playing (task 20) takes Back first: it dismisses the queue sheet, then
+            // the overlay, before the tab's page stack is touched.
+            if (Player.now-open) {
+                root.back-overlay = true;
+                return accept;
+            }
             if (Nav.stack-depth > 0) {
                 root.back-down = true;
                 return accept;
@@ -106,6 +115,16 @@ export component Shell inherits FocusScope {
     // twin's release closes the window it opened.
     key-released(e) => {
         if (e.text == Key.Back) {
+            if (root.back-overlay) {
+                root.back-overlay = false;
+                if (Player.queue-open) {
+                    Player.close-queue();
+                } else {
+                    Player.close-now();
+                }
+                root.back-twin = true;
+                return accept;
+            }
             if (root.back-down) {
                 root.back-down = false;
                 Nav.pop();

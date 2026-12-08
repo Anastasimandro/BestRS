@@ -1219,10 +1219,11 @@ fn android_main(app: slint::android::AndroidApp) {
                     publish_settings(&window, &settings_store.borrow(), signed_in(Some(&controller)), battery.get(), "");
                 }
                 // Task 20: the player's clock advances every tick while the mini player or
-                // Now Playing is on screen; the queue list is rebuilt only when something
-                // actually changed, so a long queue is not remade 30 times a second.
+                // Now Playing is on screen; the queue list is rebuilt only while the
+                // overlay is open (the sheet lives there) and something changed, so a long
+                // queue is never remade 30 times a second behind a closed overlay.
                 publish_player(&window, &controller, &images, now_state.get(), queue_state.get());
-                if changed || artwork_ready {
+                if now_state.get() && (changed || artwork_ready) {
                     publish_player_queue(&window, &controller, &images);
                 }
             }
@@ -1488,10 +1489,11 @@ fn publish_player(
     p.set_artwork(cached_artwork(&mut cache, images, url, 96));
     p.set_cover(cached_artwork(&mut cache, images, url, 640));
     p.set_background(cached_artwork(&mut cache, images, url, 0));
-    let duration = view.duration_ms.max(1);
-    p.set_seek((view.position_ms as f32 / duration as f32).clamp(0.0, 1.0));
+    let duration = view.duration_ms;
+    let seek = if duration == 0 { 0.0 } else { (view.position_ms as f32 / duration as f32).clamp(0.0, 1.0) };
+    p.set_seek(seek);
     p.set_position_label(ytm_rs::android::controller::format_time(view.position_ms).into());
-    p.set_duration_label(ytm_rs::android::controller::format_time(view.duration_ms).into());
+    p.set_duration_label(ytm_rs::android::controller::format_time(duration).into());
     p.set_shuffled(view.shuffled);
     p.set_repeat_on(view.repeat_on);
     p.set_repeat_one(view.repeat_one);
