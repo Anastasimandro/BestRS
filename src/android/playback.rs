@@ -569,12 +569,15 @@ mod tests {
         let mut p = Playback::new();
         started(&mut p, 8, true); // played shuffled
         assert!(p.view(0).shuffled);
+        let playing = p.playing_track().unwrap().id.clone();
         p.toggle_shuffle();
         assert!(!p.view(0).shuffled);
-        let ids: Vec<String> = (0..8).map(|i| i.to_string()).collect();
-        // The song playing stays; what comes after it is in order again.
-        let next = played(&p.next_track()).unwrap();
-        assert!(ids.contains(&next));
+        // The songs are back in the order they had, and the one playing stays playing.
+        // (Checking the order, not advancing: a shuffled current song can legitimately
+        // land last, where `next` would ask radio rather than play — which is correct.)
+        let ids: Vec<String> = p.queue.tracks.iter().map(|t| t.id.clone()).collect();
+        assert_eq!(ids, (0..8).map(|i| i.to_string()).collect::<Vec<_>>());
+        assert_eq!(p.playing_track().unwrap().id, playing);
     }
 
     #[test]
