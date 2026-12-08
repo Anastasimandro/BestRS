@@ -11,6 +11,9 @@
 pub mod diagnostics;
 pub mod keystore;
 pub mod platform;
+/// The panel refresh rate (task 21, D5): the `ANativeWindow` the cdylib hands over, the
+/// panel's rate read once over JNI, and the request that gives the lyrics their 120 Hz.
+pub mod frame_rate;
 /// PO tokens (task 18b-ii): the BotGuard minter runs in Kotlin's headless WebView; this is
 /// the one Rust→Kotlin call, made while the resolver builds a signed player request.
 pub mod potoken;

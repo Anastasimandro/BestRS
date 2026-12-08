@@ -129,6 +129,7 @@ component LyricLineDelegate inherits Rectangle {
     in property <length> row-height;
 
     height: root.row-height;
+    clip: true;
     accessible-role: none;
 
     property <int> distance: abs(root.index - Lyrics.active);
@@ -262,7 +263,10 @@ export component LyricsScreen inherits Rectangle {
     // system fontScale multiplies it, like every other role.
     property <bool> wide: root.width > 600px;
     property <length> lyric-size: (root.wide ? 35px : 29px) * Typography.font-scale;
-    property <length> row-height: root.lyric-size * 2.6;
+    // Tall enough for a two-line wrap and the 3 px rise; the delegate clips so an
+    // over-long line cannot bleed into the row below (and the centring stays exact,
+    // because every row is the same height).
+    property <length> row-height: root.lyric-size * 3.0;
 
     // Auto-scroll: hold the active line at 45 % of the viewport (07 §11). Slint's ListView
     // owns `content-y`, and animating that would animate the finger's drags too, so the

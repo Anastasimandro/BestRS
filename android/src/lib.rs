@@ -176,7 +176,23 @@ fn android_main(app: slint::android::AndroidApp) {
     #[cfg(debug_assertions)]
     ytm_rs::android::diagnostics::debug_panic_check();
 
-    if let Err(error) = slint::android::init(app) {
+    // Task 21 / D5: Slint owns the `ANativeWindow` through android-activity, so the window
+    // is handed to `frame_rate` when android-activity creates it and forgotten when it is
+    // torn down (07 §4: Android gives an app 60 Hz until it asks). The panel's own rate is
+    // read once here, before the loop, on the main thread (02 §4: never per frame).
+    let app_for_rate = app.clone();
+    let rate_listener = move |event: &slint::android::android_activity::PollEvent| {
+        use slint::android::android_activity::{MainEvent, PollEvent};
+        match event {
+            PollEvent::Main(MainEvent::InitWindow { .. }) => {
+                ytm_rs::android::frame_rate::set_window(app_for_rate.native_window());
+            }
+            PollEvent::Main(MainEvent::TerminateWindow { .. }) => ytm_rs::android::frame_rate::clear_window(),
+            _ => {}
+        }
+    };
+    ytm_rs::android::frame_rate::set_panel_hz(ytm_rs::android::platform::panel_refresh_rate());
+    if let Err(error) = slint::android::init_with_event_listener(app, rate_listener) {
         log::error!("Slint Android backend failed: {error}");
         return;
     }
@@ -1274,6 +1290,8 @@ fn android_main(app: slint::android::AndroidApp) {
             // Idle at the bridge's 30 Hz; the lyrics screen asks for the panel rate
             // while it animates (07 §4.3), which is what makes the word lighting smooth.
             let clock = controller.lyrics_clock();
+            // Task 21 / D5: the lyrics screen gets the panel rate while it shows.
+            ytm_rs::android::frame_rate::set_high(clock.open && clock.playing);
             let wanted = if clock.open && clock.playing { Duration::from_millis(8) } else { Duration::from_millis(33) };
             if ticker.interval() != wanted {
                 ticker.set_interval(wanted);

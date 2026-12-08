@@ -9901,6 +9901,7 @@ dependencies = [
  "memmap2",
  "mp4ameta",
  "mpeg2ts-reader",
+ "ndk 0.9.0",
  "ndk-context",
  "num-bigint",
  "objc2 0.6.5",

@@ -147,6 +147,12 @@ android_logger = "0.15"
 # so the build needs LIBCLANG_PATH — CI points it at the runner's libclang (task 18b).
 # Keep the desktop edge without `bindgen`: it has bundled bindings and must not.
 rquickjs = { version = "0.14.0", features = ["bindgen"] }
+# Task 21 / D5: the panel refresh rate. `ANativeWindow_setFrameRate` lives behind the
+# `nativewindow` + `api-level-30` features of the `ndk` crate (already in the Android
+# graph through android-activity, which leaves both off); enabling them here is what lets
+# `src/android/frame_rate.rs` ask for the panel rate instead of the 60 Hz Android gives an
+# app that asks for nothing.
+ndk = { version = "0.9", default-features = false, features = ["nativewindow", "api-level-30"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.

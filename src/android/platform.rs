@@ -899,3 +899,57 @@ pub fn ui_configuration() -> (bool, f32) {
         }
     }
 }
+
+/// The panel's highest supported refresh rate (D5, 07 §4.2): read once at startup over JNI,
+/// never guessed. The reference `garnet` panel reports 120; a 60 Hz phone reports 60 and the
+/// app runs at 60 without pretending otherwise. A failed read leaves 60 Hz.
+pub fn panel_refresh_rate() -> f32 {
+    let read = with_app(|env, app| {
+        let kind = env.new_string("window")?;
+        let wm = env
+            .call_method(app, jni::jni_str!("getSystemService"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[JValue::from(&kind)])?
+            .l()?;
+        if wm.as_raw().is_null() {
+            return Ok(0.0f32);
+        }
+        let display = env
+            .call_method(&wm, jni::jni_str!("getDefaultDisplay"), jni::jni_sig!("()Landroid/view/Display;"), &[])?
+            .l()?;
+        if display.as_raw().is_null() {
+            return Ok(0.0f32);
+        }
+        let modes = env
+            .call_method(&display, jni::jni_str!("getSupportedModes"), jni::jni_sig!("()[Landroid/view/Display$Mode;"), &[])?
+            .l()?;
+        if modes.as_raw().is_null() {
+            return Ok(0.0f32);
+        }
+        let modes = env.cast_local::<JObjectArray>(modes)?;
+        let mut max = 0.0f32;
+        for i in 0..modes.len(env)? {
+            let mode = modes.get_element(env, i)?;
+            if mode.as_raw().is_null() {
+                continue;
+            }
+            let hz = env.call_method(&mode, jni::jni_str!("getRefreshRate"), jni::jni_sig!("()F"), &[])?.f()?;
+            if hz > max {
+                max = hz;
+            }
+        }
+        Ok(max)
+    });
+    match read {
+        Ok(hz) if hz >= 1.0 => {
+            log::info!("platform: the panel's highest refresh rate is {hz} Hz");
+            hz
+        }
+        Ok(_) => {
+            log::warn!("platform: the display reported no usable refresh rate; using 60 Hz");
+            60.0
+        }
+        Err(e) => {
+            log::warn!("platform: couldn't read the panel refresh rate over JNI: {e:#}");
+            60.0
+        }
+    }
+}
