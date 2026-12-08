@@ -138,7 +138,20 @@ component LyricLineDelegate inherits Rectangle {
     animate opacity { duration: 400ms; easing: ease-in-out; }
 
     // Tapping a line seeks to it, which is the one gesture the desktop's lyrics also has.
-    TouchArea {
+    // The highlight says the press landed before the seek moves the song (polish: an
+    // interactive element should react).
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: Palette.control-fill;
+        opacity: touch.pressed ? 0.35 : 0.0;
+        animate opacity { duration: 150ms; }
+    }
+    touch := TouchArea {
+        accessible-role: button;
+        accessible-label: root.line.text;
         clicked => { Lyrics.seek-ms(root.line.start-ms); }
     }
 
@@ -185,7 +198,7 @@ component LyricLineDelegate inherits Rectangle {
         padding-left: 24px;
         padding-right: 24px;
         alignment: center;
-        spacing: 2px;
+        spacing: 4px;
 
         Text {
             text: root.line.text;
@@ -292,7 +305,7 @@ export component LyricsScreen inherits Rectangle {
     }
 
     VerticalLayout {
-        padding-top: root.safe-top + (Lyrics.fullscreen ? 24px : 6px);
+        padding-top: root.safe-top + (Lyrics.fullscreen ? 24px : 8px);
         padding-bottom: root.safe-bottom + 12px;
         padding-left: root.safe-left;
         padding-right: root.safe-right;
@@ -314,12 +327,13 @@ export component LyricsScreen inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
-                spacing: 1px;
+                spacing: 4px;
                 Text {
                     text: Lyrics.source-label;
                     color: Palette.text-secondary;
                     font-size: Typography.footnote;
                     font-weight: Typography.footnote-weight;
+                    horizontal-stretch: 1;
                     overflow: elide;
                     wrap: no-wrap;
                 }
@@ -328,6 +342,7 @@ export component LyricsScreen inherits Rectangle {
                     color: Palette.text-tertiary;
                     font-size: Typography.caption;
                     font-weight: Typography.caption-weight;
+                    horizontal-stretch: 1;
                     overflow: elide;
                     wrap: no-wrap;
                 }
