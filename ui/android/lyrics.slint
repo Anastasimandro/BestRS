@@ -286,6 +286,25 @@ export component LyricsScreen inherits Rectangle {
             root.recenter();
         }
     }
+
+    // The Android backend wakes the loop from the display vsync **only while Slint reports an
+    // active animation** ("While animating, the vsync thread wakes this loop at each display
+    // refresh so rendering tracks the refresh rate", i-slint-backend-android-activity). The
+    // karaoke's word sweep is a time-driven binding rather than an `animate`, so between line
+    // fades nothing is "animating", the vsync helper parks and the screen runs at the loop's
+    // ~60 Hz (measured on `garnet`, 2026-12-09: 16.7 ms median with the window already at
+    // 120 Hz). This invisible heartbeat keeps one animation running for as long as the lyrics
+    // show, so the karaoke follows the panel rate instead of stepping — D5 and 07 §4.3's
+    // "120 when it shows". It draws nothing: no element reads `vsync-beat`.
+    property <float> vsync-beat: 0.0;
+    animate vsync-beat { duration: 1000ms; }
+    vsync-timer := Timer {
+        interval: 500ms;
+        running: Lyrics.open;
+        triggered => {
+            root.vsync-beat = root.vsync-beat < 0.5 ? 1.0 : 0.0;
+        }
+    }
     // The panel is created when it opens; the model and clock land a frame or two later,
     // so a short one-shot recentre catches the line already being sung when it appears.
     property <bool> opening: true;
