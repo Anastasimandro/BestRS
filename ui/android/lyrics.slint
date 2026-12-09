@@ -305,6 +305,20 @@ export component LyricsScreen inherits Rectangle {
             root.vsync-beat = root.vsync-beat < 0.5 ? 1.0 : 0.0;
         }
     }
+
+    // Slint marks "has active animations" only while an **animated binding is evaluated**,
+    // so the heartbeat above has to be read by something that renders: this 1 px element's
+    // opacity does that, at ~0.001 (invisible), and in doing so keeps the Android backend's
+    // vsync driver awake. Without it the karaoke steps at the loop's ~60 Hz.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: 1px;
+        opacity: root.vsync-beat * 0.001;
+        background: Palette.background;
+        accessible-role: none;
+    }
     // The panel is created when it opens; the model and clock land a frame or two later,
     // so a short one-shot recentre catches the line already being sung when it appears.
     property <bool> opening: true;
