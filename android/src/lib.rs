@@ -1293,6 +1293,13 @@ fn android_main(app: slint::android::AndroidApp) {
             // Task 21 / D5: the lyrics screen gets the panel rate while it shows.
             ytm_rs::android::frame_rate::set_high(clock.open && clock.playing);
             let wanted = if clock.open && clock.playing { Duration::from_millis(8) } else { Duration::from_millis(33) };
+            if clock.open && clock.playing {
+                // Slint's Android loop coalesces timer-driven changes to the ~60 Hz it
+                // schedules on its own (measured 2026-12-09 with the window already at
+                // 120 Hz), so ask for a redraw on each lyrics tick to let the karaoke
+                // follow the panel rate instead of stepping at 60.
+                window.window().request_redraw();
+            }
             if ticker.interval() != wanted {
                 ticker.set_interval(wanted);
             }
