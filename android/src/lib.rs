@@ -1287,10 +1287,11 @@ fn android_main(app: slint::android::AndroidApp) {
                     publish_lyrics_model(&window, &controller);
                 }
                 publish_lyrics_clock(&window, &controller);
-                // Task 21 / D5: Slint's Android loop coalesces timer-driven changes to the
-                // ~60 Hz it schedules on its own (measured 2026-12-09 with the window already
-                // at 120 Hz), so ask for a redraw on each lyrics tick to let the karaoke
-                // follow the panel rate instead of stepping at 60.
+                // Task 21 / D5: ask for a redraw on each lyrics tick. Measured on `garnet`
+                // (2026-12-09): Slint's Android loop still schedules ~60 Hz for timer-driven
+                // content even with the window at 120 Hz, so this does not reach the panel
+                // rate by itself; it is kept as the honest "draw as soon as the backend
+                // allows" request. The 120 Hz target is recorded as a renderer limitation.
                 if clock.open && clock.playing {
                     window.window().request_redraw();
                 }
