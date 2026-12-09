@@ -2070,25 +2070,48 @@ fn publish_list(
 }
 
 /// One decoded picture as a `slint::Image`, shared by every call site's local cache.
+///
+/// The local `cache` only lives for one `publish_*` call, so across frames it never hit:
+/// every tick built a fresh `slint::Image` from pixels, Slint re-uploaded the texture and
+/// invalidated the whole window — capping the app at ~78 fps instead of the panel rate
+/// (measured on `garnet`, 2026-12-09). This per-thread cache keeps the handle, so Slint
+/// reuses the texture and partial rendering can limit repaints to what actually changed.
+/// It is bounded: past 32 entries it starts over, which costs one re-upload, not memory.
+/// A picture that is not decoded yet is not cached, so the one that lands later replaces
+/// the placeholder instead of being remembered as "missing".
 fn cached_artwork(
     cache: &mut HashMap<(Option<String>, u32), slint::Image>,
     images: &ytm_rs::android::images::ImagePipeline,
     url: Option<&str>,
     px: u32,
 ) -> slint::Image {
+    thread_local! {
+        static SHARED: RefCell<HashMap<(Option<String>, u32), slint::Image>> = RefCell::new(HashMap::new());
+    }
     let key = (url.map(str::to_owned), px);
     if let Some(image) = cache.get(&key) {
         return image.clone();
     }
-    let image = match url.and_then(|url| images.get(url, px)) {
-        Some(decoded) => slint::Image::from_rgba8(
-            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                &decoded.rgba,
-                decoded.width,
-                decoded.height,
-            ),
-        ),
-        None => slint::Image::default(),
+    let image = match SHARED.with(|shared| shared.borrow().get(&key).cloned()) {
+        Some(image) => image,
+        None => match url.and_then(|url| images.get(url, px)) {
+            Some(decoded) => {
+                let built = slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                    &decoded.rgba,
+                    decoded.width,
+                    decoded.height,
+                ));
+                SHARED.with(|shared| {
+                    let mut shared = shared.borrow_mut();
+                    if shared.len() >= 32 {
+                        shared.clear();
+                    }
+                    shared.insert(key.clone(), built.clone());
+                });
+                built
+            }
+            None => slint::Image::default(),
+        },
     };
     cache.insert(key, image.clone());
     image
