@@ -50,6 +50,11 @@ fn main() {
     // still defaults to 4 KB, so ask the linker explicitly.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
+        // Task 21 / D5: `ANativeWindow_setFrameRate` (called from `src/android/frame_rate.rs`)
+        // lives in libandroid. Without it in the cdylib's DT_NEEDED list the loader cannot
+        // resolve the symbol and `dlopen` of libbestrs_android.so fails ("cannot locate
+        // symbol ANativeWindow_setFrameRate") before android_main ever runs.
+        println!("cargo:rustc-link-lib=android");
     }
 
     slint_build::compile(&main_slint).expect("failed to compile ui/android/main.slint");
