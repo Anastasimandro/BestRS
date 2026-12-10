@@ -199,7 +199,17 @@ impl Playback {
         self.start_current(Duration::ZERO, true)
     }
 
-    // -------------------------------------------------------------------- the controls
+    /// Play a local list as the queue — the Library's Downloads (task 24). The songs are
+    /// already on disk, so nothing is looked up; `start` is the tapped row. Plays are not
+    /// reported: the phone may be offline, and a failed report is not a reason to stall the
+    /// song. Returns the `Req::Play` and the prefetch.
+    pub fn play_tracks(&mut self, tracks: Vec<Track>, start: usize) -> Vec<Req> {
+        self.pending = None;
+        if !self.queue.replace(tracks, start, None) {
+            return Vec::new();
+        }
+        self.start_current(Duration::ZERO, false)
+    }
 
     /// Next, or the end of a song: play the song after the current one. At the end of the
     /// queue with autoplay on, radio's next songs are asked for instead.

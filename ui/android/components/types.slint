@@ -41,3 +41,16 @@ export struct RowItem {
     duration: string,
     artwork: image,
 }
+
+// One in-flight download run (task 24): the album or playlist being fetched, its
+// formatted "3 of 12" count and the 0..1 progress the card's bar draws. `failed` and
+// `cancelled` are terminal states Rust resolves before the card is shown; `key` is the
+// opaque handle Rust matches in the cancel callback.
+export struct DownloadRunItem {
+    key: string,
+    title: string,
+    count: string,
+    progress: float,
+    failed: bool,
+    cancelled: bool,
+}

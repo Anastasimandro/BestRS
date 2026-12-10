@@ -8,7 +8,7 @@
 import { Palette } from "../palette.slint";
 import { Typography } from "../theme/typography.slint";
 import { ComponentState } from "types.slint";
-import { TextButton } from "common.slint";
+import { TextButton, IconButton } from "common.slint";
 import { Skeleton } from "skeleton.slint";
 
 export component CollapsingHeader inherits Rectangle {
@@ -20,8 +20,11 @@ export component CollapsingHeader inherits Rectangle {
     in property <string> play-label;
     in property <string> shuffle-label;
     in property <string> loading-label;
+    in property <string> download-label;
+    in property <bool> downloading: false;
     callback play();
     callback shuffle();
+    callback download();
 
     height: 180px;
     opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
@@ -122,6 +125,18 @@ export component CollapsingHeader inherits Rectangle {
                     highlighted: root.state == ComponentState.pressed;
                     clicked => {
                         root.shuffle();
+                    }
+                }
+
+                // The download action (task 24): kind 19 draws the download glyph, and
+                // `active` tints it while the run is in flight.
+                IconButton {
+                    kind: 19;
+                    label: root.download-label;
+                    enabled: root.state != ComponentState.disabled;
+                    active: root.downloading;
+                    clicked => {
+                        root.download();
                     }
                 }
             }

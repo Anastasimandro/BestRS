@@ -12,8 +12,10 @@ import { Typography } from "theme/typography.slint";
 // ListView is Slint's virtualised list (std-widgets), the same mechanism as the album,
 // playlist and Home lists; its looks are the app's own LibCard and TrackRow delegates.
 import { ListView } from "std-widgets.slint";
-import { RowItem } from "components/types.slint";
+import { RowItem, DownloadRunItem } from "components/types.slint";
 import { TrackRow } from "components/track-row.slint";
+import { DownloadRun } from "components/download-run.slint";
+import { DownloadRow } from "components/download-row.slint";
 import { Chip } from "components/chip.slint";
 import { Glyph, IconButton, TextButton } from "components/common.slint";
 
@@ -61,6 +63,16 @@ export global Library {
     in property <[LibGridRow]> grid-rows;
     in property <[RowItem]> rows;
 
+    // Task 24 (Downloads): the in-flight runs drawn as cards above the list, the flag
+    // that swaps the TrackRow list for the DownloadRow one, and the labels the two
+    // per-row actions need. `download-status` is the one-line summary under the filter.
+    in property <[DownloadRunItem]> download-runs;
+    in property <bool> downloads-tab: false;
+    in property <string> download-export-label;
+    in property <string> download-delete-label;
+    in property <string> download-cancel-label;
+    in property <string> download-status;
+
     // Debug builds only: the local demo probe's labels and buttons.
     in property <string> debug-seed-label;
     in property <string> debug-empty-label;
@@ -72,6 +84,9 @@ export global Library {
     callback retry();
     callback card-clicked(int);
     callback row-clicked(int);
+    callback download-cancel(string);
+    callback download-export(int);
+    callback download-delete(int);
     callback open-settings();
     callback debug-seed();
     callback debug-empty();
@@ -315,6 +330,16 @@ export component LibraryPage inherits Rectangle {
             }
         }
 
+        // The Downloads summary ("12 of 30 saved, 2 failed"), under the filter so the
+        // run cards and the list below it read as one status (task 24).
+        if Library.download-status != "": Text {
+            text: Library.download-status;
+            color: Palette.text-secondary;
+            font-size: Typography.footnote;
+            font-weight: Typography.footnote-weight;
+            wrap: word-wrap;
+        }
+
         // "3 of 12" while a filter is narrowing the tab (useful, and the on-device proof
         // that the match is local and instant).
         if Library.filter != "" && root.has-content: Text {
@@ -333,6 +358,23 @@ export component LibraryPage inherits Rectangle {
             VerticalLayout {
                 spacing: Palette.spacing-unit * 3;
                 padding-bottom: Palette.spacing-unit * 6;
+
+                // The in-flight download runs (task 24): one card per album or playlist
+                // being fetched, above whatever the tab itself is showing.
+                if Library.download-runs.length > 0: VerticalLayout {
+                    spacing: Palette.spacing-unit * 2;
+                    for run[r] in Library.download-runs: DownloadRun {
+                        title: run.title;
+                        count: run.count;
+                        progress: run.progress;
+                        failed: run.failed;
+                        cancelled: run.cancelled;
+                        cancel-label: Library.download-cancel-label;
+                        cancel => {
+                            Library.download-cancel(run.key);
+                        }
+                    }
+                }
 
                 // The account tabs need an account; Downloads does not, and shows its own
                 // empty state instead.
@@ -373,7 +415,9 @@ export component LibraryPage inherits Rectangle {
                     }
                 }
 
-                if Library.empty: Text {
+                // Runs in flight are their own evidence of content, so the empty state
+                // waits for them to finish (task 24).
+                if Library.empty && Library.download-runs.length == 0: Text {
                     text: Library.empty-label;
                     color: Palette.text-secondary;
                     font-size: Typography.subhead;
@@ -435,9 +479,9 @@ export component LibraryPage inherits Rectangle {
                     }
                 }
 
-                // The list tabs: songs, history, uploads and downloads, the same TrackRow
-                // every list uses.
-                if root.has-content && !Library.grid: Rectangle {
+                // The list tabs: songs, history and uploads, the same TrackRow every
+                // list uses.
+                if root.has-content && !Library.grid && !Library.downloads-tab: Rectangle {
                     vertical-stretch: 1;
                     min-height: 0;
 
@@ -453,6 +497,36 @@ export component LibraryPage inherits Rectangle {
                             menu-label: Library.menu-label;
                             clicked => {
                                 Library.row-clicked(i);
+                            }
+                        }
+                    }
+                }
+
+                // The Downloads tab: the same virtualised list, but each song carries
+                // its export and delete actions (task 24).
+                if root.has-content && !Library.grid && Library.downloads-tab: Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 0;
+
+                    ListView {
+                        width: parent.width;
+                        height: parent.height;
+                        for row[i] in Library.rows: DownloadRow {
+                            width: parent.width;
+                            artwork: row.artwork;
+                            title: row.title;
+                            artist: row.artist;
+                            duration: row.duration;
+                            export-label: Library.download-export-label;
+                            delete-label: Library.download-delete-label;
+                            clicked => {
+                                Library.row-clicked(i);
+                            }
+                            export-clicked => {
+                                Library.download-export(i);
+                            }
+                            delete-clicked => {
+                                Library.download-delete(i);
                             }
                         }
                     }

@@ -1,0 +1,110 @@
+// One downloaded song (task 24): artwork, title, artist and the two actions a finished
+// download needs — export it out of the app and delete it. The row is one 64 dp button
+// (the tap plays it) with its own 48 dp export and delete buttons on top, so TalkBack
+// reaches all three.
+//
+// Every string is an in-property filled by Rust — no English text lives in this file.
+// Colours come only from Palette (07 §7.4).
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { IconButton } from "common.slint";
+
+export component DownloadRow inherits Rectangle {
+    in property <image> artwork;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> duration;
+    in property <string> export-label;
+    in property <string> delete-label;
+    callback clicked();
+    callback export-clicked();
+    callback delete-clicked();
+
+    height: 64px;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-description: root.artist;
+
+    // The row's touch sits under the two action buttons, so a tap on a button runs the
+    // button's callback instead of the row's.
+    row-touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    // The pressed state, painted from the row's own touch.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: Palette.control-fill;
+        opacity: row-touch.pressed ? 1.0 : 0.0;
+        animate opacity { duration: 120ms; }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 12px;
+
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: Palette.radius-m;
+            background: Palette.control-fill;
+
+            Image {
+                width: 48px;
+                height: 48px;
+                source: root.artwork;
+                image-fit: cover;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: Palette.text-primary;
+                font-size: Typography.body;
+                font-weight: Typography.body-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+
+            Text {
+                text: root.artist;
+                color: Palette.text-secondary;
+                font-size: Typography.footnote;
+                font-weight: Typography.footnote-weight;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+
+        IconButton {
+            kind: 21;
+            label: root.export-label;
+            cross-axis-self-alignment: center;
+            clicked => {
+                root.export-clicked();
+            }
+        }
+
+        IconButton {
+            kind: 20;
+            label: root.delete-label;
+            cross-axis-self-alignment: center;
+            clicked => {
+                root.delete-clicked();
+            }
+        }
+    }
+}

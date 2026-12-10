@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use crossbeam_channel::Receiver;
 
+use crate::android_downloads::Downloads;
 use crate::android_playback::{Playback, PlaybackView, QueueItemView};
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Collection, Library, Req, Resp, SearchResults};
@@ -1785,7 +1786,7 @@ impl LibraryState {
         self.refresh_shown();
     }
 
-    fn set_downloads(&mut self, tracks: &[Track]) {
+    pub fn set_downloads(&mut self, tracks: &[Track]) {
         self.downloads = tracks.iter().map(row_view).collect();
         self.loading[LibTab::Downloads.index()] = false;
         self.loaded[LibTab::Downloads.index()] = true;
@@ -1934,6 +1935,12 @@ impl LibraryState {
         card_page(&self.shown_cards, item)
     }
 
+    /// One row of the current (filtered, sorted) list, as the page tapped it. Task 24 uses
+    /// it to find the downloaded song behind a Library › Downloads row.
+    pub fn shown_row(&self, item: usize) -> Option<HomeRowView> {
+        self.shown_rows.get(item).cloned()
+    }
+
     /// Debug builds only: fill every tab with local demo items, so the filter, the sort
     /// and the states can be exercised on the phone before login (task 23) exists. It
     /// stands in for a signed-in account, so the page draws content instead of the
@@ -2023,6 +2030,10 @@ pub struct LibraryLabels {
     pub clear: &'static str,
     pub no_matches: &'static str,
     pub menu: &'static str,
+    /// Task 24: the Downloads tab's row actions and the Wi-Fi-only note.
+    pub download_export: &'static str,
+    pub download_delete: &'static str,
+    pub download_cancel: &'static str,
     pub debug_seed: &'static str,
     pub debug_empty: &'static str,
     pub debug_error: &'static str,
@@ -2038,10 +2049,34 @@ pub fn library_labels() -> LibraryLabels {
         clear: crate::tr!("android-library-clear"),
         no_matches: crate::tr!("android-library-no-matches"),
         menu: crate::tr!("android-home-menu"),
+        download_export: crate::tr!("android-downloads-export"),
+        download_delete: crate::tr!("android-downloads-delete"),
+        download_cancel: crate::tr!("android-downloads-cancel"),
         debug_seed: crate::tr!("android-library-debug-seed"),
         debug_empty: crate::tr!("android-library-debug-empty"),
         debug_error: crate::tr!("android-library-debug-error"),
     }
+}
+
+/// Task 24: the status line under the Downloads tab after a delete.
+pub fn download_deleted(title: &str) -> String {
+    crate::tr!("android-downloads-deleted", title = title)
+}
+
+/// Task 24: a delete that found nothing to remove.
+pub fn download_delete_failed(title: &str) -> String {
+    crate::tr!("android-downloads-delete-failed", title = title)
+}
+
+/// Task 24: the export picker could not be opened.
+pub fn download_export_failed() -> &'static str {
+    crate::tr!("android-downloads-export-failed")
+}
+
+/// Task 24: the note shown where a download was asked for on a metered connection with
+/// Wi-Fi only on.
+pub fn download_wifi_note() -> &'static str {
+    crate::tr!("android-downloads-wifi")
 }
 
 /// The sort button's label: "Sort: Recent" and so on, assembled through Fluent so a
@@ -2098,6 +2133,8 @@ pub struct DetailLabels {
     pub similar: &'static str,
     pub about: &'static str,
     pub load_failed: &'static str,
+    /// Task 24: the album/playlist page's Download button.
+    pub download: &'static str,
 }
 
 pub fn detail_labels() -> DetailLabels {
@@ -2118,6 +2155,7 @@ pub fn detail_labels() -> DetailLabels {
         similar: crate::tr!("nav-similar-artists"),
         about: crate::tr!("settings-about"),
         load_failed: crate::tr!("nav-load-failed"),
+        download: crate::tr!("android-downloads-download"),
     }
 }
 
@@ -2560,6 +2598,8 @@ pub struct Controller {
     /// Task 21: the lyrics panel, its chosen source, the smoothed clock and the active
     /// line.
     lyrics: RefCell<LyricsState>,
+    /// Task 24: the runs of albums and playlists being downloaded, for the Downloads tab.
+    downloads: RefCell<Downloads>,
     /// The audio engine, so a play can install its generation (`wanted_gen`/`staged_gen`)
     /// and the controls can pause and resume. The engine itself is the task 06 one.
     audio: AudioHandle,
@@ -2608,6 +2648,7 @@ impl Controller {
             logged_in: Cell::new(signed_in),
             playback: RefCell::new(Playback::new()),
             lyrics: RefCell::new(LyricsState::new()),
+            downloads: RefCell::new(Downloads::new()),
             audio,
             audio_events,
             started: std::time::Instant::now(),
@@ -2880,6 +2921,13 @@ impl Controller {
         self.playback.borrow_mut().set_settings(autoplay, gapless, hide_explicit);
         self.audio.set_gapless(gapless);
         self.changed.set(true);
+    }
+
+    /// The Quality setting (task 17's `high_quality_audio`, task 24 wires it): the resolver
+    /// asks for the higher stream when the account allows it. Applied at startup and on the
+    /// toggle, like the desktop's Settings › Playback switch.
+    pub fn set_high_quality(&self, on: bool) {
+        self.backend.set_high_quality(on);
     }
 
     /// The song playing and the queue's shape, for the now-playing and mini-player surfaces
@@ -3278,6 +3326,104 @@ impl Controller {
         self.library.borrow().view()
     }
 
+    // ------------------------------------------------------- task 24: downloads
+
+    /// The runs on their way, for the Downloads tab's progress cards.
+    pub fn download_runs(&self) -> Vec<crate::android_downloads::RunView> {
+        self.downloads.borrow().runs().to_vec()
+    }
+
+    /// Whether this album's or playlist's own download is on its way (its button state).
+    pub fn download_active_for(&self, key: &str) -> bool {
+        self.downloads.borrow().active_for(key)
+    }
+
+    /// Whether the collection page on screen is the one whose download is running, so its
+    /// Download button reads as in progress.
+    pub fn collection_download_active(&self) -> bool {
+        let key = self.collection.borrow().key.clone();
+        key.is_some_and(|k| self.downloads.borrow().active_for(k.id()))
+    }
+
+    /// The Download button of the album/playlist page: the backend fetches the collection
+    /// and queues its songs (`tracks: None`). Confirmed: the tap is the confirmation, so a
+    /// large list is not asked about again (a mobile confirm dialog is not in v1). The
+    /// Wi-Fi-only gate is checked by the caller (`downloads::wifi_blocked`) before this is
+    /// reached, so it only ever sends.
+    pub fn download_open(&self) -> bool {
+        let (key, title) = {
+            let c = self.collection.borrow();
+            match c.key.clone() {
+                Some(k) => (k, c.view.title.clone()),
+                None => return false,
+            }
+        };
+        if self.downloads.borrow().active_for(key.id()) {
+            return true;
+        }
+        let target = match &key {
+            PageRef::Album(id) => Target::Album(id.clone()),
+            PageRef::Playlist(id) => Target::Playlist(id.clone()),
+            // The backend queues albums and playlists; an artist is not a download unit.
+            PageRef::Artist(_) => return false,
+        };
+        self.backend.request(Req::DownloadMany { target: Some(target), title, tracks: None, confirmed: true });
+        self.changed.set(true);
+        true
+    }
+
+    /// The cancel button of a run on the Downloads tab.
+    pub fn cancel_download(&self, key: &str) {
+        self.backend.cancel_downloads(key);
+        self.changed.set(true);
+    }
+
+    /// A Downloads tab row was tapped: play the downloaded songs from it. The list is read
+    /// from the files (newest first); a song removed since the row was drawn is a no-op.
+    pub fn play_download(&self, index: usize) {
+        let Some(row) = self.library.borrow().shown_row(index) else { return };
+        let tracks = crate::downloads::all();
+        let Some(start) = tracks.iter().position(|t| t.id == row.id) else { return };
+        let reqs = self.playback.borrow_mut().play_tracks(tracks, start);
+        self.run(reqs);
+    }
+
+    /// The delete button of a Downloads row: the file, its lyrics and its index entry go,
+    /// then the list is re-read. Returns the row's title and whether something was removed,
+    /// for the status line.
+    pub fn delete_download(&self, index: usize) -> Option<(String, bool)> {
+        let row = self.library.borrow().shown_row(index)?;
+        let removed = crate::downloads::remove(&row.id);
+        if removed {
+            self.refresh_downloads();
+            self.changed.set(true);
+        }
+        Some((row.title, removed))
+    }
+
+    /// Whether the Library's Downloads tab is the one on screen, so a row tap plays the
+    /// file (task 24) instead of being a placeholder.
+    pub fn on_downloads_tab(&self) -> bool {
+        self.library.borrow().tab() == LibTab::Downloads
+    }
+
+    /// The export button of a Downloads row: the file behind it, for the cdylib to hand to
+    /// the Storage Access Framework picker. `None` when it is gone.
+    pub fn download_file(&self, index: usize) -> Option<std::path::PathBuf> {
+        let row = self.library.borrow().shown_row(index)?;
+        crate::downloads::path(&row.id)
+    }
+
+    /// Re-reads the downloaded songs from disk into the Library's Downloads tab when that
+    /// tab is the one on screen. Called when a download finishes or one is deleted.
+    fn refresh_downloads(&self) {
+        if self.library.borrow().tab() != LibTab::Downloads {
+            return;
+        }
+        let downloads = crate::downloads::all();
+        self.library.borrow_mut().set_downloads(&downloads);
+    }
+
     /// Maps a [`LibRequest`] to the backend's request. The pure state names what it wants,
     /// never the backend type, so it stays host-testable (02 §12).
     fn send_library(&self, request: LibRequest) {
@@ -3628,6 +3774,21 @@ impl Controller {
                     log::warn!("android controller: {message}");
                     #[cfg(target_os = "android")]
                     crate::android_media::on_error(&message);
+                    changed = true;
+                }
+                // Task 24: a download run moved on. The finished ones leave the cards (their
+                // songs are on disk), and once one is through the tab re-reads the files.
+                Resp::Downloads(runs) => {
+                    self.downloads.borrow_mut().on_runs(&runs);
+                    if runs.iter().any(|r| r.finished()) {
+                        self.refresh_downloads();
+                    }
+                    changed = true;
+                }
+                // Task 24: a single song saved from its menu.
+                Resp::Downloaded { title, .. } => {
+                    log::info!("downloads: saved \"{title}\"");
+                    self.refresh_downloads();
                     changed = true;
                 }
                 _ => log::debug!("android controller: an answer whose page is not built yet"),

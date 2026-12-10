@@ -1,0 +1,93 @@
+// One download run (task 24): the card an album or playlist download shows while it
+// runs, with its title, the formatted "3 of 12" count, a thin progress bar and the
+// 48 dp cancel button. A failed run paints the bar in the accent, a cancelled one
+// disables the button, so the three terminal states read without a second component.
+//
+// Every string is an in-property filled by Rust — no English text lives in this file.
+// Colours come only from Palette (07 §7.4).
+
+import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
+import { IconButton } from "common.slint";
+
+export component DownloadRun inherits Rectangle {
+    in property <string> title;
+    in property <string> count;
+    in property <float> progress: 0.0;
+    in property <bool> failed: false;
+    in property <bool> cancelled: false;
+    in property <string> cancel-label;
+    callback cancel();
+
+    height: 72px;
+    border-radius: Palette.radius-m;
+    background: Palette.surface;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        spacing: 12px;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                Text {
+                    text: root.title;
+                    color: Palette.text-primary;
+                    font-size: Typography.subhead;
+                    font-weight: Typography.subhead-weight;
+                    overflow: elide;
+                    wrap: no-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: root.count;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                    overflow: elide;
+                    wrap: no-wrap;
+                    vertical-alignment: center;
+                }
+            }
+
+            // The bar itself is the track; the fill's width is the run's progress, so a
+            // failed run's accent fill and a cancelled run's frozen fill both fall out
+            // of the same binding.
+            Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Palette.control-fill;
+                clip: true;
+
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width * root.progress;
+                    height: 100%;
+                    border-radius: 2px;
+                    background: root.failed ? Palette.accent : Palette.text-primary;
+                }
+            }
+        }
+
+        IconButton {
+            kind: 4;
+            label: root.cancel-label;
+            enabled: !root.cancelled;
+            cross-axis-self-alignment: center;
+            clicked => {
+                root.cancel();
+            }
+        }
+    }
+}

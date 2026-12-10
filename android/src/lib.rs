@@ -366,6 +366,8 @@ fn android_main(app: slint::android::AndroidApp) {
     if let Some(controller) = controller.as_ref() {
         let s = settings.borrow();
         controller.set_playback_settings(s.autoplay, s.gapless, s.hide_explicit);
+        // Task 24: the Quality setting reaches the resolver (`high_quality_audio`).
+        controller.set_high_quality(s.high_quality_audio);
     }
 
     // Task 17: the Settings page's fixed strings and its models (the 30 theme names, the
@@ -486,6 +488,9 @@ fn android_main(app: slint::android::AndroidApp) {
         collection.set_menu_label(labels.menu.into());
         collection.set_empty_label(labels.empty.into());
         collection.set_load_failed_label(labels.load_failed.into());
+        // Task 24: the album/playlist page's Download button and its Wi-Fi-only note.
+        collection.set_download_label(labels.download.into());
+        collection.set_download_note("".into());
 
         let artist = window.global::<Artist>();
         artist.set_play_label(labels.play.into());
@@ -514,6 +519,11 @@ fn android_main(app: slint::android::AndroidApp) {
         library.set_clear_label(labels.clear.into());
         library.set_no_matches_label(labels.no_matches.into());
         library.set_menu_label(labels.menu.into());
+        // Task 24: the Downloads tab's row actions and the run cards' cancel button.
+        library.set_download_export_label(labels.download_export.into());
+        library.set_download_delete_label(labels.download_delete.into());
+        library.set_download_cancel_label(labels.download_cancel.into());
+        library.set_download_status("".into());
         // The gear that opens Settings (task 17): its accessible label is Settings'
         // own title, so the two never drift.
         library.set_settings_label(ytm_rs::android::settings::labels().title.into());
@@ -865,6 +875,29 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
+        // Task 24: the album/playlist page's Download button. The Wi-Fi-only gate is the
+        // shared, host-tested rule (`downloads::wifi_blocked`); a metered connection with it
+        // on starts nothing and the page says why. Otherwise the backend fetches the
+        // collection and queues its songs.
+        {
+            let (controller, weak) = (controller.clone(), window.as_weak());
+            let store = settings.clone();
+            window.global::<Collection>().on_download(move || {
+                let blocked = ytm_rs::android::downloads::wifi_blocked(&store.borrow(), ytm_rs::android::platform::network_metered());
+                let note = if blocked {
+                    log::info!("downloads: Wi-Fi only, not starting (the connection is metered)");
+                    ytm_rs::android::controller::download_wifi_note()
+                } else {
+                    if let Some(controller) = controller.as_ref() {
+                        controller.download_open();
+                    }
+                    ""
+                };
+                if let Some(window) = weak.upgrade() {
+                    window.global::<Collection>().set_download_note(note.into());
+                }
+            });
+        }
         window.global::<Collection>().on_song_clicked(|row| {
             log::info!("android controller: collection song {row} tapped; playback is task 18");
         });
@@ -997,9 +1030,55 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
-        window.global::<Library>().on_row_clicked(|row| {
-            log::info!("android controller: library song {row} tapped; playback is task 18");
-        });
+        {
+            let controller = controller.clone();
+            window.global::<Library>().on_row_clicked(move |row| {
+                match controller.as_ref() {
+                    // Task 24: a Downloads row plays its file, so it works offline.
+                    Some(c) if c.on_downloads_tab() => c.play_download(row.max(0) as usize),
+                    _ => log::info!("android controller: library song {row} tapped; playback is task 18"),
+                }
+            });
+        }
+        // Task 24: the Downloads tab's run cards and row actions. Cancel asks the backend
+        // to drop a run's waiting songs; delete removes the file and re-reads the list;
+        // export hands the file to the Storage Access Framework picker.
+        {
+            let controller = controller.clone();
+            window.global::<Library>().on_download_cancel(move |key| {
+                if let Some(c) = controller.as_ref() {
+                    c.cancel_download(key.as_str());
+                }
+            });
+        }
+        {
+            let controller = controller.clone();
+            let weak = window.as_weak();
+            window.global::<Library>().on_download_delete(move |index| {
+                let Some(c) = controller.as_ref() else { return };
+                if let Some((title, removed)) = c.delete_download(index.max(0) as usize) {
+                    let status = if removed {
+                        ytm_rs::android::controller::download_deleted(&title)
+                    } else {
+                        ytm_rs::android::controller::download_delete_failed(&title)
+                    };
+                    if let Some(window) = weak.upgrade() {
+                        window.global::<Library>().set_download_status(status.into());
+                    }
+                }
+            });
+        }
+        {
+            let controller = controller.clone();
+            let weak = window.as_weak();
+            window.global::<Library>().on_download_export(move |index| {
+                let Some(c) = controller.as_ref() else { return };
+                let opened = c.download_file(index.max(0) as usize).is_some_and(|path| ytm_rs::android::platform::export_file(&path));
+                if !opened && let Some(window) = weak.upgrade() {
+                    window.global::<Library>().set_download_status(ytm_rs::android::controller::download_export_failed().into());
+                }
+            });
+        }
         // Task 16's debug probe, debug builds only: fill the Library with local demo items
         // (or clear/break the current tab) so the filter, the sort and the states can be
         // exercised on the phone before login (task 23) gives the tabs real data.
@@ -1244,6 +1323,8 @@ fn android_main(app: slint::android::AndroidApp) {
             if let Some(controller) = controller.as_ref() {
                 let s = store.borrow();
                 controller.set_playback_settings(s.autoplay, s.gapless, s.hide_explicit);
+                // Task 24: the Quality toggle reaches the resolver at once, as on the desktop.
+                controller.set_high_quality(s.high_quality_audio);
             }
             publish_settings(&window, &store.borrow(), signed_in(controller.as_ref()), battery.get(), status_message(saved));
         });
@@ -2131,6 +2212,9 @@ fn publish_collection(
     collection.set_can_save(view.can_save);
     collection.set_saved(view.saved);
     collection.set_scroll_y(view.scroll_y as f32);
+    // Task 24: the Download button reads as in progress while this collection's run is on
+    // its way. The note is not touched here: it is set when the button is tapped.
+    collection.set_downloading(controller.collection_download_active());
     let mut cache = HashMap::new();
     let rows: Vec<RowItem> = view.rows.iter().map(|row| row_item(row, images, &mut cache)).collect();
     collection.set_rows(ModelRc::new(VecModel::from(rows)));
@@ -2191,6 +2275,24 @@ fn publish_library(
     library.set_empty_label(view.empty_label.into());
     library.set_sort_label(ytm_rs::android::controller::library_sort_label(view.sort).into());
     library.set_filter_count(ytm_rs::android::controller::library_filter_count(view.shown, view.total).into());
+
+    // Task 24: the Downloads tab's progress cards and which row delegate to draw. The tab
+    // index is the controller's own, so the page does not guess.
+    let downloads_tab = view.tab == ytm_rs::android::controller::LibTab::Downloads.index() as i32;
+    library.set_downloads_tab(downloads_tab);
+    let runs: Vec<DownloadRunItem> = controller
+        .download_runs()
+        .into_iter()
+        .map(|r| DownloadRunItem {
+            key: r.key.into(),
+            title: r.title.into(),
+            count: r.count.into(),
+            progress: r.progress,
+            failed: r.failed,
+            cancelled: r.cancelled,
+        })
+        .collect();
+    library.set_download_runs(ModelRc::new(VecModel::from(runs)));
 
     let mut cache = HashMap::new();
     let rows: Vec<RowItem> = view.rows.iter().map(|row| row_item(row, images, &mut cache)).collect();

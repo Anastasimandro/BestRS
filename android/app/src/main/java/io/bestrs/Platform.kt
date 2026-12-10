@@ -77,4 +77,15 @@ object Platform {
      */
     @JvmStatic
     fun openLogin(context: Context): Boolean = launch(context, Intent(context, LoginActivity::class.java))
+
+    /**
+     * Task 24: opens the export picker for a downloaded file ([ExportActivity]), from the
+     * Application context like the screens above. The file is the one Rust's download
+     * index points at; the picker's result does the copy. Says whether an activity took it.
+     */
+    @JvmStatic
+    fun openExport(context: Context, path: String): Boolean {
+        val intent = Intent(context, ExportActivity::class.java).putExtra(ExportActivity.EXTRA_PATH, path)
+        return launch(context, intent)
+    }
 }

@@ -516,6 +516,11 @@ static ONLINE: AtomicBool = AtomicBool::new(true);
 /// the request wrapper waits for this before retrying (task 07).
 static VALIDATED: AtomicBool = AtomicBool::new(true);
 
+/// Whether the reachable connection is metered (mobile data, a metered hotspot): no
+/// internet-capable network reports `NET_CAPABILITY_NOT_METERED` (task 24). The Wi-Fi-only
+/// download setting reads it; a plain memory read, safe from anywhere.
+static METERED: AtomicBool = AtomicBool::new(false);
+
 /// How often the connection is read. A poll is four JNI calls (never per frame, 02 §4):
 /// fast enough that Wi-Fi handing over to mobile data is seen while a request waits, slow
 /// enough to cost nothing. Android's `NetworkCallback` would push the change instead, but
@@ -542,6 +547,12 @@ pub fn network_validated() -> bool {
     VALIDATED.load(Ordering::Relaxed)
 }
 
+/// Whether the reachable connection is metered (see [`METERED`]). Task 24's Wi-Fi-only
+/// downloads use it before a song is queued; a plain memory read, never JNI.
+pub fn network_metered() -> bool {
+    METERED.load(Ordering::Relaxed)
+}
+
 /// Keeps [`ONLINE`] in step with the phone and logs every change: the on-device evidence
 /// for task 07 is this line going away and coming back when the radio is turned off and on.
 fn watch_network() {
@@ -554,11 +565,12 @@ fn watch_network() {
         let mut reported_error = false;
         loop {
             match network_state() {
-                Ok((up, validated)) => {
+                Ok((up, validated, metered)) => {
                     reported_error = false;
+                    METERED.store(metered, Ordering::Relaxed);
                     if !announced {
                         announced = true;
-                        log::info!("network: {} at launch ({})", if up { "online" } else { "offline" }, if validated { "validated" } else { "not validated" });
+                        log::info!("network: {} at launch ({}, {})", if up { "online" } else { "offline" }, if validated { "validated" } else { "not validated" }, if metered { "metered" } else { "unmetered" });
                     }
                     // Validation can arrive after the network does: a retry waits for it
                     // (task 07), so say when it happens.
@@ -602,29 +614,31 @@ fn watch_network() {
     }
 }
 
-/// The device's connection as `ConnectivityManager` sees it: `(online, validated)`. Online
-/// means any network the system knows about claims `NET_CAPABILITY_INTERNET`; validated
-/// means Android proved it reaches the internet, so a captive portal doesn't count (it
-/// reports not validated and a request through it fails on its own).
+/// The device's connection as `ConnectivityManager` sees it: `(online, validated,
+/// metered)`. Online means any network the system knows about claims
+/// `NET_CAPABILITY_INTERNET`; validated means Android proved it reaches the internet, so a
+/// captive portal doesn't count (it reports not validated and a request through it fails on
+/// its own); metered means no internet network reports `NET_CAPABILITY_NOT_METERED` (task
+/// 24: a phone on mobile data, or a metered hotspot, would spend the user's allowance).
 ///
 /// It asks for every network, not `getActiveNetwork`: that one is the default network *of
 /// the calling app*, and on this ROM it comes back empty when the app is backgrounded with
 /// the screen off even though the same UID can still reach the internet (task 06's wake
 /// lock and task 22's service keep playback going there). A device-wide answer is the one
 /// that matches what a request can actually do.
-fn network_state() -> Result<(bool, bool), jni::errors::Error> {
+fn network_state() -> Result<(bool, bool, bool), jni::errors::Error> {
     with_app(|env, app| {
         let kind = env.new_string("connectivity")?;
         let manager = env.call_method(app, jni::jni_str!("getSystemService"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[JValue::from(&kind)])?.l()?;
         if manager.as_raw().is_null() {
-            return Ok((false, false));
+            return Ok((false, false, false));
         }
         let networks = env.call_method(&manager, jni::jni_str!("getAllNetworks"), jni::jni_sig!("()[Landroid/net/Network;"), &[])?.l()?;
         if networks.as_raw().is_null() {
-            return Ok((false, false));
+            return Ok((false, false, false));
         }
         let networks = env.cast_local::<JObjectArray>(networks)?;
-        let (mut internet, mut validated) = (false, false);
+        let (mut internet, mut validated, mut unmetered) = (false, false, false);
         for i in 0..networks.len(env)? {
             let network = networks.get_element(env, i)?;
             if network.as_raw().is_null() {
@@ -634,15 +648,20 @@ fn network_state() -> Result<(bool, bool), jni::errors::Error> {
             if caps.as_raw().is_null() {
                 continue;
             }
-            // NET_CAPABILITY_INTERNET = 12; NET_CAPABILITY_VALIDATED = 16.
+            // NET_CAPABILITY_INTERNET = 12; NET_CAPABILITY_VALIDATED = 16;
+            // NET_CAPABILITY_NOT_METERED = 11.
             if env.call_method(&caps, jni::jni_str!("hasCapability"), jni::jni_sig!("(I)Z"), &[JValue::Int(12)])?.z()? {
                 internet = true;
                 if env.call_method(&caps, jni::jni_str!("hasCapability"), jni::jni_sig!("(I)Z"), &[JValue::Int(16)])?.z()? {
                     validated = true;
                 }
+                if env.call_method(&caps, jni::jni_str!("hasCapability"), jni::jni_sig!("(I)Z"), &[JValue::Int(11)])?.z()? {
+                    unmetered = true;
+                }
             }
         }
-        Ok((internet, validated))
+        // Metered only when online: with nothing reachable there is nothing to spend.
+        Ok((internet, validated, internet && !unmetered))
     })
 }
 
@@ -784,6 +803,38 @@ pub fn clear_login_cookies() {
     });
     if let Err(e) = cleared {
         log::warn!("login: couldn't clear the browser cookies: {e:#}");
+    }
+}
+
+/// Task 24: opens the system file picker (Storage Access Framework) to write a copy of a
+/// downloaded file wherever the user chooses. Android has no shared, permission-free
+/// downloads folder (D9), so export is a user-initiated copy through `ExportActivity`,
+/// which does the writing in Kotlin. Returns whether the picker opened. One call per tap,
+/// never per frame (02 §4); no storage permission is involved.
+pub fn export_file(path: &Path) -> bool {
+    let opened = with_app(|env, app| {
+        let file = env.new_string(path.display().to_string())?;
+        let result = env.call_static_method(
+            jni::jni_str!("io/bestrs/Platform"),
+            jni::jni_str!("openExport"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Z"),
+            &[JValue::from(app), JValue::from(&file)],
+        )?;
+        result.z()
+    });
+    match opened {
+        Ok(true) => {
+            log::info!("downloads: the export picker is opening for {}", path.display());
+            true
+        }
+        Ok(false) => {
+            log::warn!("downloads: no activity took the export picker");
+            false
+        }
+        Err(e) => {
+            log::error!("downloads: couldn't open the export picker: {e:#}");
+            false
+        }
     }
 }
 

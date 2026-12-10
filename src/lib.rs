@@ -69,6 +69,12 @@ pub mod android_login;
 #[cfg(any(target_os = "android", test))]
 #[path = "android/media.rs"]
 pub mod android_media;
+/// The Android downloads page state (task 24): the progress of the runs on their way and the
+/// Wi-Fi-only gate. Pure data, so the host compiles it and its tests run in `cargo test`;
+/// `src/android/mod.rs` re-exports it as `android::downloads`.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/downloads.rs"]
+pub mod android_downloads;
 mod hls;
 mod proxy;
 /// The play queue engine and its shuffle. Task 19 moved both out of `ui/` (04 §6:

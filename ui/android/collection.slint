@@ -44,10 +44,17 @@ export global Collection {
     in property <string> empty-label;
     in property <string> load-failed-label;
 
+    // Task 24 (Downloads): the header's download action, whether a run is in flight,
+    // and the one-line note under the header while it is.
+    in property <string> download-label;
+    in property <bool> downloading: false;
+    in property <string> download-note;
+
     callback play();
     callback shuffle();
     callback save();
     callback retry();
+    callback download();
     callback song-clicked(int);
     callback scrolled(length);
 }
@@ -145,12 +152,27 @@ export component CollectionPage inherits Rectangle {
             play-label: Collection.play-label;
             shuffle-label: Collection.shuffle-label;
             loading-label: Collection.load-failed-label;
+            download-label: Collection.download-label;
+            downloading: Collection.downloading;
             play => {
                 Collection.play();
             }
             shuffle => {
                 Collection.shuffle();
             }
+            download => {
+                Collection.download();
+            }
+        }
+
+        // The download note (task 24): one line under the header while a run is in
+        // flight or has just failed, hidden when there is nothing to say.
+        if Collection.download-note != "": Text {
+            text: Collection.download-note;
+            color: Palette.text-secondary;
+            font-size: Typography.footnote;
+            font-weight: Typography.footnote-weight;
+            wrap: word-wrap;
         }
 
         // The kind ("Album", "Playlist") above the description, in the small caption role

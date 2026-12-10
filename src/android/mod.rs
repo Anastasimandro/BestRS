@@ -45,3 +45,6 @@ pub use crate::android_login as login;
 /// publisher, declared in `lib.rs` for the host too so their state machines are tested in
 /// the normal suite; the JNI entry points live in the cdylib.
 pub use crate::android_media as media;
+/// The Downloads page state (task 24): the run progress and the Wi-Fi-only gate, declared
+/// in `lib.rs` for the host too so its rules are tested in the normal suite.
+pub use crate::android_downloads as downloads;

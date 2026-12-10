@@ -277,6 +277,71 @@ export component Glyph inherits Rectangle {
         border-radius: 1px;
         background: root.tint;
     }
+    // 19: download — a downward arrow over the tray line it lands on (task 24).
+    if root.kind == 19: Rectangle {
+        x: 11px; y: 3px;
+        width: 2px; height: 10px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    if root.kind == 19: Path {
+        commands: "M 6 11 L 12 17 L 18 11";
+        stroke: root.tint;
+        stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
+    if root.kind == 19: Rectangle {
+        x: 4px; y: 20px;
+        width: 16px; height: 2px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    // 20: delete — a bin: the lid bar over the body outline, two ribs inside (task 24).
+    if root.kind == 20: Rectangle {
+        x: 4px; y: 5px;
+        width: 16px; height: 2px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    if root.kind == 20: Rectangle {
+        x: 5px; y: 8px;
+        width: 14px; height: 14px;
+        border-width: 2px;
+        border-color: root.tint;
+        border-radius: 2px;
+    }
+    if root.kind == 20: Rectangle {
+        x: 9px; y: 11px;
+        width: 2px; height: 8px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    if root.kind == 20: Rectangle {
+        x: 13px; y: 11px;
+        width: 2px; height: 8px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    // 21: export — an arrow leaving the tray it came out of (task 24).
+    if root.kind == 21: Rectangle {
+        x: 3px; y: 14px;
+        width: 18px; height: 7px;
+        border-width: 2px;
+        border-color: root.tint;
+        border-radius: 2px;
+    }
+    if root.kind == 21: Rectangle {
+        x: 11px; y: 6px;
+        width: 2px; height: 7px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    if root.kind == 21: Path {
+        commands: "M 6 9 L 12 3 L 18 9";
+        stroke: root.tint;
+        stroke-width: 2px;
+        width: 24px; height: 24px;
+    }
 }
 
 // A 48 dp square button with a glyph. 07 §10: the target is never smaller than this.

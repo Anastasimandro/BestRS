@@ -487,6 +487,37 @@ fn add_video(first: &mut Option<String>, videos: &mut Vec<String>, video_id: &st
     true
 }
 
+/// Delete a downloaded song: its file, the lyrics kept for it and its index entry, so it
+/// no longer counts as downloaded and Library › Downloads stops listing it. Returns
+/// whether there was one to delete. Disk work; call it off the UI thread.
+///
+/// Android-only for now (task 24): the desktop's Downloads tab has no delete action yet,
+/// so on a host build without tests it would be dead code.
+#[cfg(any(target_os = "android", test))]
+pub fn remove(video_id: &str) -> bool {
+    let path = {
+        let mut st = STATE.write().unwrap();
+        let Some(entry) = st.index.remove(video_id) else { return false };
+        st.gone.remove(video_id);
+        // The session's "saved since" list must not bring it back into the page.
+        st.saved.retain(|id| id != video_id);
+        entry.path
+    };
+    // Gone already is the same answer as deleted for the caller.
+    if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("couldn't delete {}: {e}", path.display());
+    }
+    // The saved lyrics, if any (see `lyrics_file`); a missing one is fine.
+    if let Some(file) = lyrics_file(video_id) {
+        let _ = std::fs::remove_file(file);
+    }
+    write_index();
+    log::info!("download {video_id}: deleted ({})", path.display());
+    true
+}
+
 /// Every downloaded song whose file is still there, newest first: Library › Downloads.
 /// A song version is listed as the song (its file plays for the music video too).
 pub fn all() -> Vec<Track> {
@@ -1033,6 +1064,17 @@ mod tests {
         assert_eq!((written["c"].list.as_deref(), written["a"].list.as_deref()), (Some("PL1"), None));
         assert!(any_listed(&[song("x", "X"), song("c", "C")]) && !all_listed(&[song("x", "X"), song("c", "C")]));
         assert_eq!(not_listed(&[song("x", "X"), song("c", "C")]).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["x"]);
+
+        // Deleting a song takes its file and its index entry, and Library › Downloads
+        // stops listing it; a second delete has nothing to do.
+        assert!(remove("a"));
+        assert!(!a.exists(), "the deleted file is gone");
+        assert_eq!(path("a"), None);
+        assert!(!remove("a"));
+        assert!(!all().iter().any(|t| t.id == "a"), "the deleted song is not listed");
+        assert!(all().iter().any(|t| t.id == "b"), "the others stay");
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert!(!written.contains_key("a"), "the index no longer has it");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
