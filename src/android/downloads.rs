@@ -93,10 +93,12 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_run_does_not_divide_by_zero() {
+    fn a_run_with_nothing_to_do_is_already_through() {
+        // `done >= total` is "finished", so a run with no songs is not a card (the backend
+        // reports an empty list as an error, not a run; this is just the filter).
         let mut d = Downloads::new();
         d.on_runs(&[run("PL", 0, 0, Vec::new(), false)]);
-        assert_eq!(d.runs()[0].progress, 0.0);
+        assert!(d.runs().is_empty());
     }
 
     #[test]
