@@ -888,9 +888,7 @@ fn android_main(app: slint::android::AndroidApp) {
                     log::info!("downloads: Wi-Fi only, not starting (the connection is metered)");
                     ytm_rs::android::controller::download_wifi_note()
                 } else {
-                    if let Some(controller) = controller.as_ref() {
-                        controller.download_open();
-                    }
+                    controller.download_open();
                     ""
                 };
                 if let Some(window) = weak.upgrade() {
@@ -1033,10 +1031,11 @@ fn android_main(app: slint::android::AndroidApp) {
         {
             let controller = controller.clone();
             window.global::<Library>().on_row_clicked(move |row| {
-                match controller.as_ref() {
+                if controller.on_downloads_tab() {
                     // Task 24: a Downloads row plays its file, so it works offline.
-                    Some(c) if c.on_downloads_tab() => c.play_download(row.max(0) as usize),
-                    _ => log::info!("android controller: library song {row} tapped; playback is task 18"),
+                    controller.play_download(row.max(0) as usize);
+                } else {
+                    log::info!("android controller: library song {row} tapped; playback is task 18");
                 }
             });
         }
@@ -1046,17 +1045,14 @@ fn android_main(app: slint::android::AndroidApp) {
         {
             let controller = controller.clone();
             window.global::<Library>().on_download_cancel(move |key| {
-                if let Some(c) = controller.as_ref() {
-                    c.cancel_download(key.as_str());
-                }
+                controller.cancel_download(key.as_str());
             });
         }
         {
             let controller = controller.clone();
             let weak = window.as_weak();
             window.global::<Library>().on_download_delete(move |index| {
-                let Some(c) = controller.as_ref() else { return };
-                if let Some((title, removed)) = c.delete_download(index.max(0) as usize) {
+                if let Some((title, removed)) = controller.delete_download(index.max(0) as usize) {
                     let status = if removed {
                         ytm_rs::android::controller::download_deleted(&title)
                     } else {
@@ -1072,8 +1068,7 @@ fn android_main(app: slint::android::AndroidApp) {
             let controller = controller.clone();
             let weak = window.as_weak();
             window.global::<Library>().on_download_export(move |index| {
-                let Some(c) = controller.as_ref() else { return };
-                let opened = c.download_file(index.max(0) as usize).is_some_and(|path| ytm_rs::android::platform::export_file(&path));
+                let opened = controller.download_file(index.max(0) as usize).is_some_and(|path| ytm_rs::android::platform::export_file(&path));
                 if !opened && let Some(window) = weak.upgrade() {
                     window.global::<Library>().set_download_status(ytm_rs::android::controller::download_export_failed().into());
                 }
