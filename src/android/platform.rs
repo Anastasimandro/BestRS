@@ -41,6 +41,14 @@ pub fn init() {
             let _ = CACHE_DIR.set(cache);
             let _ = NO_BACKUP_DIR.set(no_backup);
             ensure_layout();
+            // Task 24: load the downloads index. Android keeps it in filesDir
+            // (`downloads.json`), beside the files it names; there is no shared Music
+            // folder (D9) and no per-list or file-lyrics setting of its own, so the
+            // defaults are used. Found missing on `garnet` (2026-12-10): without this the
+            // index was never written (the save logged "No such file or directory") and a
+            // downloaded song was forgotten on the next launch, so it no longer played
+            // offline.
+            crate::downloads::init(data_dir(), "", false, crate::downloads::FileLyrics::Synced);
         }
         Err(e) => log::error!("platform: reading the app folders over JNI failed: {e:#}"),
     }
