@@ -66,8 +66,13 @@ struct Session {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct PlaybackView {
     pub has_queue: bool,
+    /// The current song's YouTube id; the media session uses it to notice a track change
+    /// (task 22) without comparing titles.
+    pub track_id: String,
     pub title: String,
     pub artist: String,
+    /// The album's name, for the media session's metadata (task 22); empty when none.
+    pub album: String,
     /// A cover URL for the current song (the pipeline asks the CDN for a 640 px copy and
     /// the 64×64 blur from it), or `None` before a track.
     pub artwork: Option<String>,
@@ -394,8 +399,10 @@ impl Playback {
         let current = self.queue.current();
         PlaybackView {
             has_queue: current.is_some(),
+            track_id: current.map_or_else(String::new, |t| t.id.clone()),
             title: current.map_or_else(String::new, |t| t.title.clone()),
             artist: current.map_or_else(String::new, |t| t.artist_line()),
+            album: current.and_then(|t| t.album.as_ref()).map_or_else(String::new, |a| a.name.clone()),
             artwork: current.and_then(|t| crate::model::pick(&t.thumbs, 640).map(|url| crate::model::sized(url, 640))),
             playing: false,
             position_ms,

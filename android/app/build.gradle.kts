@@ -49,4 +49,8 @@ dependencies {
     // FileProvider is the component that serves one file to one app at a time. (05 §4.2
     // already names this dependency for phase 4's NotificationCompat.MediaStyle.)
     implementation("androidx.core:core-ktx:1.15.0")
+    // Task 22: `NotificationCompat.MediaStyle` and `MediaSessionCompat.Token`. The
+    // session itself is the framework's `android.media.session.MediaSession`; Media3 is
+    // not used, because it expects its own Player and here the player is Rust (05 §4.2).
+    implementation("androidx.media:media:1.7.0")
 }

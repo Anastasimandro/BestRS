@@ -2570,6 +2570,12 @@ pub struct Controller {
     /// keeps the state itself testable with an explicit `now` (see [`SearchState`]).
     started: std::time::Instant,
     changed: Cell<bool>,
+    /// Task 22: a pause caused by audio focus is resumed on gain; a pause the user asked
+    /// for is not. Set only when the focus loss actually paused the engine.
+    focus_resume: Cell<bool>,
+    /// Task 22: the app volume saved when focus asked to duck (0..1), so gain restores
+    /// exactly what the user had.
+    ducked_volume: Cell<Option<f32>>,
 }
 
 impl Controller {
@@ -2606,6 +2612,8 @@ impl Controller {
             audio_events,
             started: std::time::Instant::now(),
             changed: Cell::new(false),
+            focus_resume: Cell::new(false),
+            ducked_volume: Cell::new(None),
         };
         // Task 19: the queue the last run left comes back, paused at its place, before the
         // first frame draws it (a killed app opens on the same song). Read from filesDir,
@@ -2968,6 +2976,98 @@ impl Controller {
     pub fn seek_to_ms(&self, ms: u64) {
         use crate::audio::AudioCmd;
         self.audio.send(AudioCmd::Seek(std::time::Duration::from_millis(ms)));
+    }
+
+    // ------------------------------------------------------ task 22: the media session
+
+    /// Whether the engine is playing; the media commands and the focus handling share it.
+    fn playing(&self) -> bool {
+        self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Runs what Kotlin's notification, lock screen, headset and Bluetooth controls queued
+    /// since the last frame. The queue is the only thread hop: the JNI entry points may run
+    /// on any thread, this runs on the UI thread like every other controller call (02 §4).
+    fn apply_media_commands(&self) -> bool {
+        use crate::android_media::Command;
+        use crate::audio::AudioCmd;
+
+        let commands = crate::android_media::take_commands();
+        if commands.is_empty() {
+            return false;
+        }
+        for command in commands {
+            match command {
+                Command::Play => {
+                    // A restored queue comes back paused; Play starts it where it was.
+                    self.focus_resume.set(false);
+                    let has_track = self.playback.borrow().playing_track().is_some();
+                    if !self.playing() && has_track {
+                        self.toggle_play();
+                    }
+                }
+                Command::Pause => {
+                    self.focus_resume.set(false);
+                    // A duck lowers the whole app; pausing from the notification must not
+                    // leave it quiet when a later play asks for focus again (02 §7).
+                    self.restore_ducked_volume();
+                    if self.playing() {
+                        self.audio.send(AudioCmd::Pause);
+                    }
+                }
+                Command::Next => self.play_next(),
+                Command::Previous => self.play_prev(),
+                Command::Seek(ms) => self.seek_to_ms(ms),
+                Command::SetVolume(volume) => self.audio.set_volume(volume.clamp(0.0, 1.0)),
+                Command::Focus(focus) => self.on_audio_focus(focus),
+                Command::ActivityResumed => log::debug!("media: the Activity is visible again"),
+                Command::ActivitySuspended => log::debug!("media: the Activity went away; the service keeps playing"),
+            }
+        }
+        true
+    }
+
+    /// Audio focus (02 §7): loss pauses and forgets; a transient loss pauses but a gain
+    /// resumes; a duck lowers the app's own volume and a gain restores it.
+    fn on_audio_focus(&self, focus: crate::android_media::Focus) {
+        use crate::android_media::Focus;
+        use crate::audio::AudioCmd;
+
+        match focus {
+            Focus::Loss => {
+                self.focus_resume.set(false);
+                self.restore_ducked_volume();
+                if self.playing() {
+                    self.audio.send(AudioCmd::Pause);
+                }
+            }
+            Focus::Transient => {
+                if self.playing() {
+                    self.focus_resume.set(true);
+                    self.audio.send(AudioCmd::Pause);
+                }
+            }
+            Focus::Duck => {
+                if self.ducked_volume.get().is_none() && self.playing() {
+                    let volume = self.audio.volume();
+                    self.ducked_volume.set(Some(volume));
+                    self.audio.set_volume(volume * 0.2);
+                }
+            }
+            Focus::Gain => {
+                self.restore_ducked_volume();
+                if self.focus_resume.replace(false) && !self.playing() {
+                    self.toggle_play();
+                }
+            }
+        }
+        self.changed.set(true);
+    }
+
+    fn restore_ducked_volume(&self) {
+        if let Some(volume) = self.ducked_volume.take() {
+            self.audio.set_volume(volume);
+        }
     }
 
     /// Sends the requests one playback operation returned, installing each play's generation
@@ -3380,6 +3480,12 @@ impl Controller {
     /// true. Never blocks: the UI thread must not wait for the network (02 §3).
     pub fn drain(&self) -> bool {
         let mut changed = self.changed.replace(false);
+        // Task 22: the notification, lock screen and headset controls queued their state
+        // events from Kotlin's threads; they run here, on the one thread that owns the
+        // queue and the engine.
+        if self.apply_media_commands() {
+            changed = true;
+        }
         while let Ok(response) = self.responses.try_recv() {
             match response {
                 Resp::Home(page) => {
@@ -3417,7 +3523,15 @@ impl Controller {
                     changed = true;
                 }
                 Resp::LoggedIn(on) => {
-                    self.logged_in.set(on);
+                    let was = self.logged_in.replace(on);
+                    #[cfg(target_os = "android")]
+                    if was && !on {
+                        // Task 22: the notification has no sign-in surface of its own, but
+                        // the session ending is still worth a line in the service's log.
+                        crate::android_media::on_session_expired();
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    let _ = was;
                     self.search.borrow_mut().on_logged_in(on);
                     self.library.borrow_mut().on_logged_in(on);
                     changed = true;
@@ -3512,6 +3626,8 @@ impl Controller {
                     self.library.borrow_mut().on_error(&message);
                     self.lyrics.borrow_mut().on_error(&message);
                     log::warn!("android controller: {message}");
+                    #[cfg(target_os = "android")]
+                    crate::android_media::on_error(&message);
                     changed = true;
                 }
                 _ => log::debug!("android controller: an answer whose page is not built yet"),

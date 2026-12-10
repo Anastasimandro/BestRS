@@ -9,6 +9,13 @@
     <!-- Settings › Battery offers the system's exclusion screen (task 17, 10 §5): the
          direct request needs this permission. Sideloaded in v1, so no Play policy. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Task 22: the playback service. `mediaPlayback` is mandatory from Android 14,
+         and the media one of the two foreground types needs its own permission. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Android 13+ asks once, when playback first starts; a refusal only hides the
+         notification, it does not stop the music (10 §3). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- enableOnBackInvokedCallback: from Android 13 the system only calls the app's
          OnBackInvokedCallback (i-slint-backend-android-activity registers one) when the
@@ -47,6 +54,14 @@
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Task 22: owns the framework MediaSession, the MediaStyle notification and
+             the PARTIAL_WAKE_LOCK while a song plays. Started by Rust while the app is
+             in the foreground; it only goes foreground itself when playback begins. -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- Serves filesDir/logs to the app the user picks in the share sheet, one
              temporary read grant at a time (task 05). Not exported, so nothing else can

@@ -194,6 +194,16 @@ mod pipeline {
             self.dirty.swap(false, Ordering::Relaxed)
         }
 
+        /// The disk cache file for `url` if it is already there (the original encoded
+        /// bytes, which `BitmapFactory` reads), for the media notification's artwork (task
+        /// 22). No network and no decode: the caller triggers the download with [`get`] and
+        /// asks again on a later frame. `None` before the first download or when the file
+        /// was too large to keep.
+        pub fn cached_file(&self, url: &str) -> Option<PathBuf> {
+            let file = disk_path(&self.dir, url);
+            file.is_file().then_some(file)
+        }
+
         fn spawn_load(&self, url: String, px: u32) {
             let backend = self.backend.clone();
             let state = self.state.clone();

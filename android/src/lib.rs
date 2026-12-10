@@ -38,6 +38,141 @@ extern "system" fn Java_io_bestrs_LoginBridge_nativeCookie<'caller>(
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
 }
 
+/// Task 22: the Kotlin → Rust half of `02 §4`'s media contract. Each event only queues a
+/// command; the UI thread runs it at the start of the next frame, so the controller keeps
+/// its single-threaded `Rc`/`RefCell` state and no JNI call ever touches the queue or the
+/// engine directly. `nativeInit` is the one that also marks the service ready. Declared as
+/// instance native methods on the Kotlin `object MediaSessionController` (no `@JvmStatic`,
+/// like `LoginBridge`).
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativeInit<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+    config: jni::objects::JString<'caller>,
+) -> jni::sys::jboolean {
+    unowned
+        .with_env(|env| -> jni::errors::Result<jni::sys::jboolean> {
+            // The config carries no state this task needs (paths, locale and theme are
+            // already known to Rust); the call itself is what says the service and its
+            // session exist, so metadata and states may now be published.
+            let length = config.mutf8_chars(env)?.to_bytes().len();
+            // A service the system restarted on its own runs in a process with no
+            // `android_main`: there is no queue and no audio to control, so it stops
+            // rather than leaving an empty notification on the lock screen.
+            let running = ytm_rs::android::media::app_running();
+            if running {
+                ytm_rs::android::media::set_ready();
+            }
+            log::info!("media: the service initialised ({length} config bytes, player {})", if running { "present" } else { "absent" });
+            Ok(running)
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativePlay<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+) {
+    unowned.with_env(|_env| -> jni::errors::Result<()> {
+        ytm_rs::android::media::push(ytm_rs::android::media::Command::Play);
+        Ok(())
+    }).resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativePause<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+) {
+    unowned.with_env(|_env| -> jni::errors::Result<()> {
+        ytm_rs::android::media::push(ytm_rs::android::media::Command::Pause);
+        Ok(())
+    }).resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativeNext<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+) {
+    unowned.with_env(|_env| -> jni::errors::Result<()> {
+        ytm_rs::android::media::push(ytm_rs::android::media::Command::Next);
+        Ok(())
+    }).resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativePrevious<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+) {
+    unowned.with_env(|_env| -> jni::errors::Result<()> {
+        ytm_rs::android::media::push(ytm_rs::android::media::Command::Previous);
+        Ok(())
+    }).resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativeSeek<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+    position_ms: jni::sys::jlong,
+) {
+    unowned.with_env(|_env| -> jni::errors::Result<()> {
+        ytm_rs::android::media::push(ytm_rs::android::media::Command::Seek(position_ms.max(0) as u64));
+        Ok(())
+    }).resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativeSetVolume<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+    volume: jni::sys::jfloat,
+) {
+    unowned.with_env(|_env| -> jni::errors::Result<()> {
+        ytm_rs::android::media::push(ytm_rs::android::media::Command::SetVolume(volume));
+        Ok(())
+    }).resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativeAudioFocus<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+    change: jni::sys::jint,
+) {
+    unowned.with_env(|_env| -> jni::errors::Result<()> {
+        if let Some(focus) = ytm_rs::android::media::Focus::from_android_change(change) {
+            ytm_rs::android::media::push(ytm_rs::android::media::Command::Focus(focus));
+        }
+        Ok(())
+    }).resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativeResume<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+) {
+    unowned.with_env(|_env| -> jni::errors::Result<()> {
+        ytm_rs::android::media::push(ytm_rs::android::media::Command::ActivityResumed);
+        Ok(())
+    }).resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_MediaSessionController_nativeSuspend<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+) {
+    unowned.with_env(|_env| -> jni::errors::Result<()> {
+        ytm_rs::android::media::push(ytm_rs::android::media::Command::ActivitySuspended);
+        Ok(())
+    }).resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     // Logs first, so that everything below reaches logcat under the `bestrs` tag
@@ -55,6 +190,12 @@ fn android_main(app: slint::android::AndroidApp) {
     // logged, not fatal: the app stays up and each write that needs a folder fails
     // where it happens, with the reason in the log.
     ytm_rs::android::platform::init();
+
+    // Task 22: the playback service and its framework MediaSession. Rust starts it now,
+    // while the app is in the foreground and allowed to; the service stays a plain
+    // background service until playback begins, then takes the notification and the
+    // PARTIAL_WAKE_LOCK over. It calls `nativeInit` once its session exists.
+    ytm_rs::android::media::start_service();
 
     // Now that filesDir is known: the rotating log file, the panic hook, and the line
     // that says which file this run writes to.
@@ -1244,6 +1385,10 @@ fn android_main(app: slint::android::AndroidApp) {
         // backend answer (a chip, a retry) is published at once.
         let mut artwork_pending = false;
         let mut artwork_quiet_since = std::time::Instant::now();
+        // Task 22: the media snapshot's own clock and what was last sent to Kotlin. It
+        // emits only changes, never a call per frame (02 §4).
+        let mut media_publisher = ytm_rs::android::media::Publisher::new();
+        let media_started = std::time::Instant::now();
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
             let drained = controller.drain();
             // The search box's debounce is a deadline in the controller, not a second
@@ -1251,6 +1396,46 @@ fn android_main(app: slint::android::AndroidApp) {
             // From task 21 it also keeps the open lyrics panel's clock moving.
             let ticked = controller.tick();
             let changed = drained || ticked;
+            // Task 22: tell the notification, lock screen and Bluetooth controls what is
+            // playing. The artwork file is the one task 11 already cached; a miss starts
+            // its download and a later frame publishes the track again with the file.
+            if ytm_rs::android::media::ready() {
+                use ytm_rs::android::media::{Snapshot, Track};
+                let view = controller.playback();
+                let art = view.artwork.as_deref().and_then(|url| {
+                    // Only a file whose 512 px decode already succeeded: the pipeline writes
+                    // it before decoding, so a frame that raced the write would read a short
+                    // file. `get` starts the download on a miss and returns it on a later
+                    // frame, which republishes the track with the artwork (task 11, task 22).
+                    if images.get(url, 512).is_some() {
+                        images.cached_file(url)
+                    } else {
+                        None
+                    }
+                });
+                let track = if view.has_queue {
+                    Some(Track {
+                        id: view.track_id,
+                        title: view.title,
+                        artist: view.artist,
+                        album: view.album,
+                        art,
+                        duration_ms: view.duration_ms,
+                    })
+                } else {
+                    None
+                };
+                let snapshot = Snapshot {
+                    track,
+                    playing: view.playing,
+                    position_ms: view.position_ms,
+                    index: view.index,
+                    len: view.len,
+                };
+                for update in media_publisher.update(&snapshot, media_started.elapsed()) {
+                    ytm_rs::android::media::dispatch(&update);
+                }
+            }
             if images.take_dirty() {
                 artwork_pending = true;
                 artwork_quiet_since = std::time::Instant::now();

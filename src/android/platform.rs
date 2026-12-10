@@ -11,11 +11,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, unbounded};
-use jni::objects::{Global, JObject, JObjectArray};
+use jni::objects::JObjectArray;
 use jni::JValue;
 
 use crate::audio::{AudioEvent, AudioHandle};
@@ -237,7 +237,6 @@ pub fn start_audio() -> (AudioHandle, Receiver<AudioEvent>) {
             crate::audio::spawn(0.8, true, None, events_tx, || {})
         })
         .clone();
-    watch_awake(&audio);
     (audio, events_rx)
 }
 
@@ -505,86 +504,6 @@ pub fn signed_stream_self_check(backend: &Backend) {
     backend.signed_stream_self_check();
 }
 
-// --- Awake: the wake lock the playing state holds (02 §7) ---
-
-/// The wake lock, as a global reference so it survives between state changes: created
-/// once, acquired and released in place, never dropped — it lives as long as the process.
-static WAKE_LOCK: Mutex<Option<Global<JObject>>> = Mutex::new(None);
-/// Whether the lock above is currently acquired.
-static AWAKE_HELD: AtomicBool = AtomicBool::new(false);
-
-/// How long a step down waits before it is taken (`awake.rs`'s GRACE): between songs, or
-/// for a skip, the player stops only for a moment.
-const AWAKE_GRACE: Duration = Duration::from_secs(3);
-
-/// Keeps a `PARTIAL_WAKE_LOCK` while the engine plays (02 §7's row; the matrix's
-/// replacement for `awake.rs`, same state machine minus the video level). Runs its own
-/// thread, polling the engine's playing flag twice a second: JNI runs only when the state
-/// settles, never per frame (02 §4). This is what keeps the music on through the screen
-/// being locked — measured on `garnet`: without it, the ROM's cached-app freezer froze the
-/// process about 15 minutes into a locked playback, audio stalled with it, and it came
-/// back only minutes later. The playback service (task 22) takes the job over inside
-/// Kotlin, where the plan puts it in the long run.
-pub fn watch_awake(status: &AudioHandle) {
-    let status = status.status.clone();
-    let spawned = std::thread::Builder::new().name("awake".into()).spawn(move || {
-        let mut held = false;
-        let mut down_since: Option<Instant> = None;
-        loop {
-            std::thread::sleep(Duration::from_millis(500));
-            if status.playing.load(Ordering::Relaxed) {
-                down_since = None;
-                if !held && set_awake(true) {
-                    held = true;
-                }
-            } else if held {
-                let since = *down_since.get_or_insert_with(Instant::now);
-                if since.elapsed() >= AWAKE_GRACE && set_awake(false) {
-                    held = false;
-                }
-            }
-        }
-    });
-    if spawned.is_err() {
-        log::warn!("awake: couldn't spawn the watcher thread");
-    }
-}
-
-/// Acquires (`want`: true) or releases (false) the wake lock over JNI. Returns whether the
-/// state now matches, so a failure is retried on the next poll instead of forgotten.
-fn set_awake(want: bool) -> bool {
-    if AWAKE_HELD.load(Ordering::Relaxed) == want {
-        return true;
-    }
-    let applied = with_app(|env, app| {
-        let mut cell = WAKE_LOCK.lock().unwrap();
-        if cell.is_none() {
-            // Context.POWER_SERVICE is the string "power". PARTIAL_WAKE_LOCK (flags 1): the
-            // CPU stays on while the screen may sleep, which is exactly "playing" (02 §7).
-            let kind = env.new_string("power")?;
-            let power = env.call_method(app, jni::jni_str!("getSystemService"), jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[JValue::from(&kind)])?.l()?;
-            let tag = env.new_string("bestrs:playback")?;
-            let lock = env.call_method(&power, jni::jni_str!("newWakeLock"), jni::jni_sig!("(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;"), &[JValue::Int(1), JValue::from(&tag)])?.l()?;
-            *cell = Some(env.new_global_ref(lock)?);
-        }
-        let lock: &JObject = &**cell.as_ref().unwrap();
-        let action = if want { jni::jni_str!("acquire") } else { jni::jni_str!("release") };
-        env.call_method(lock, action, jni::jni_sig!("()V"), &[])?;
-        Ok(())
-    });
-    match applied {
-        Ok(()) => {
-            AWAKE_HELD.store(want, Ordering::Relaxed);
-            log::info!("awake: the wake lock is {} ({})", if want { "held" } else { "released" }, if want { "playing" } else { "paused" });
-            true
-        }
-        Err(e) => {
-            log::warn!("awake: couldn't {} the wake lock: {e:#}", if want { "acquire" } else { "release" });
-            false
-        }
-    }
-}
-
 // --- Network (task 07) ---
 
 /// Whether the phone has a network right now (`ConnectivityManager`). Starts true: before
@@ -736,7 +655,7 @@ fn network_state() -> Result<(bool, bool), jni::errors::Error> {
 pub fn start_backend(audio: &AudioHandle) -> Option<(Backend, Receiver<Resp>)> {
     let (tx, rx) = unbounded();
     // The wake hook is the desktop's (it keeps the machine from sleeping while a song
-    // plays); Android holds a wake lock instead (`platform::watch_awake`).
+    // plays); Android's `PlaybackService` holds the wake lock instead (task 22).
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
     match Backend::new(data_dir().to_path_buf(), tx, audio.clone(), wake) {
         Ok(backend) => {

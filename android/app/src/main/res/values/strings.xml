@@ -6,4 +6,11 @@
     <!-- Task 23: the user picks the channel on the page, then confirms. -->
     <string name="login_use_profile">Use this profile</string>
     <string name="login_not_signed_in">Not signed in yet: finish signing in first.</string>
+    <!-- Task 22: the playback notification and its three buttons. -->
+    <string name="playback_channel_name">Playback</string>
+    <string name="playback_channel_description">Controls for the song that is playing</string>
+    <string name="playback_play">Play</string>
+    <string name="playback_pause">Pause</string>
+    <string name="playback_next">Next</string>
+    <string name="playback_previous">Previous</string>
 </resources>

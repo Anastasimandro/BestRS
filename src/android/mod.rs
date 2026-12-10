@@ -3,8 +3,9 @@
 //! crate reaches it as `ytm_rs::android::…` (02 §1).
 //!
 //! `platform` holds what the system hands Rust over JNI: the app's folders (03), the UI
-//! configuration the token system needs (08), the wake lock and the network (06-07).
-//! `diagnostics` holds the log, the panic files and the share sheet (05). `controller`
+//! configuration the token system needs (08) and the network (06-07); the wake lock moved
+//! to Kotlin's playback service in task 22. `diagnostics` holds the log, the panic files
+//! and the share sheet (05). `controller`
 //! holds the shell's navigation state (09) and the `Req`/`Resp` bridge with Home (11);
 //! `images` is the artwork pipeline and the precomputed blur (11).
 
@@ -40,3 +41,7 @@ pub use crate::android_playback as playback;
 /// The Android sign-in routing (task 23): pure Rust, declared in `lib.rs` for the host
 /// too so its test runs in the normal suite; the cdylib holds the JNI method.
 pub use crate::android_login as login;
+/// The media session bridge (task 22): the Kotlin command queue and the snapshot
+/// publisher, declared in `lib.rs` for the host too so their state machines are tested in
+/// the normal suite; the JNI entry points live in the cdylib.
+pub use crate::android_media as media;

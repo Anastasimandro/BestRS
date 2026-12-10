@@ -62,6 +62,13 @@ pub mod android_images;
 #[cfg(any(target_os = "android", test))]
 #[path = "android/login.rs"]
 pub mod android_login;
+/// The Android media bridge (task 22): the commands Kotlin's notification, lock screen,
+/// headset and Bluetooth controls push into, and the publisher that tells Kotlin what is
+/// playing. Pure Rust apart from the small JNI section, so the host compiles it and its
+/// tests run in `cargo test`; `src/android/mod.rs` re-exports it as `android::media`.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/media.rs"]
+pub mod android_media;
 mod hls;
 mod proxy;
 /// The play queue engine and its shuffle. Task 19 moved both out of `ui/` (04 §6:
