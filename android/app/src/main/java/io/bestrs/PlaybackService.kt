@@ -21,6 +21,7 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.support.v4.media.session.MediaSessionCompat
@@ -218,6 +219,9 @@ class PlaybackService : Service() {
         }
         return if (zombie) START_NOT_STICKY else START_STICKY
     }
+
+    /** A started service, never bound; the MediaSession is the app's control channel. */
+    override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         MediaSessionController.nativePause()
