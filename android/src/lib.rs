@@ -2368,11 +2368,12 @@ fn publish_library(
     let view = controller.library();
     let library = window.global::<Library>();
     // Task 25: the selected chip is its position in the filtered row, not the tab's own
-    // index (the Podcasts chip may be missing), so the highlight follows the chip.
+    // index (the Podcasts chip may be missing), so the highlight follows the chip. The
+    // model's iterator yields its rows by value.
     let selected = library
         .get_tab_ids()
         .iter()
-        .position(|&tab| tab == view.tab)
+        .position(|tab| tab == view.tab)
         .unwrap_or(0);
     library.set_selected_tab(selected as i32);
     library.set_loading(view.loading);
