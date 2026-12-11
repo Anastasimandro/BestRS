@@ -87,6 +87,10 @@ pub struct PlaybackView {
     pub repeat_on: bool,
     /// Repeat One: the button shows the "1".
     pub repeat_one: bool,
+    /// Task 25: the account has this song liked (false until a read or a write says
+    /// otherwise), and the heart button exists at all (signed in, with a song).
+    pub liked: bool,
+    pub can_like: bool,
 }
 
 /// One song of the queue, in the shape the queue sheet binds (task 20).
@@ -422,6 +426,10 @@ impl Playback {
             shuffled: self.queue.shuffled(),
             repeat_on: self.queue.repeat != Repeat::Off,
             repeat_one: self.queue.repeat == Repeat::One,
+            // The controller fills these from the heart's state (`Likes::view`); this
+            // state does not own ratings (task 25).
+            liked: false,
+            can_like: false,
         }
     }
 

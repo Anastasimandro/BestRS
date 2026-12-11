@@ -48,3 +48,11 @@ pub use crate::android_media as media;
 /// The Downloads page state (task 24): the run progress and the Wi-Fi-only gate, declared
 /// in `lib.rs` for the host too so its rules are tested in the normal suite.
 pub use crate::android_downloads as downloads;
+/// The Now Playing heart (task 25): the rating read for the song on screen and the like
+/// sent from the phone, declared in `lib.rs` for the host too so its rules are tested in
+/// the normal suite.
+pub use crate::android_ratings as ratings;
+/// Uploading music from the phone (task 25): the picked files' paths routed into the one
+/// `Req::Upload` the desktop uses, declared in `lib.rs` for the host too so its test runs
+/// in the normal suite; the JNI entry point lives in the cdylib.
+pub use crate::android_uploads as uploads;

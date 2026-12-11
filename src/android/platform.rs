@@ -846,6 +846,45 @@ pub fn export_file(path: &Path) -> bool {
     }
 }
 
+/// Task 25: opens the system file picker (Storage Access Framework) for the audio files
+/// to upload (`UploadActivity`). The picked `content://` URIs are copied into the app's
+/// cache by Kotlin, because Rust reads real paths and a content URI is not one; the paths
+/// come back over JNI as one state event (`UploadBridge.nativeFiles`), never per frame
+/// (02 §4). Returns whether the picker opened; no storage permission is involved (D9).
+pub fn open_upload() -> bool {
+    let opened = with_app(|env, app| {
+        let result = env.call_static_method(
+            jni::jni_str!("io/bestrs/Platform"),
+            jni::jni_str!("openUpload"),
+            jni::jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::from(app)],
+        )?;
+        result.z()
+    });
+    match opened {
+        Ok(true) => {
+            log::info!("uploads: the file picker is opening");
+            true
+        }
+        Ok(false) => {
+            log::warn!("uploads: no activity took the file picker");
+            false
+        }
+        Err(e) => {
+            log::error!("uploads: couldn't open the file picker: {e:#}");
+            false
+        }
+    }
+}
+
+/// Task 25: whether podcasts are shown (Settings › Playback › Show podcasts) reaches the
+/// parsers, which drop shows and episodes wherever YouTube Music lists them. Applied once
+/// at startup — before the controller's first Home request — and on the toggle; a global
+/// atomic, so it costs nothing per frame (02 §4).
+pub fn set_podcasts(on: bool) {
+    crate::ytm::set_podcasts(on);
+}
+
 /// The UI configuration the tokens need (task 08): whether the system is in night mode
 /// and the user's text scale, read once over JNI at startup like the folders (02 §5).
 /// No JNI per frame and no read per theme switch (02 §4): the mode is the one the

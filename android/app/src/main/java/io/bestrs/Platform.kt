@@ -88,4 +88,13 @@ object Platform {
         val intent = Intent(context, ExportActivity::class.java).putExtra(ExportActivity.EXTRA_PATH, path)
         return launch(context, intent)
     }
+
+    /**
+     * Task 25: opens the file picker for music to upload ([UploadActivity]), from the
+     * Application context like the screens above. The chosen files are copied into the
+     * app's cache and their paths go to Rust over JNI; this only says whether an
+     * activity took the intent.
+     */
+    @JvmStatic
+    fun openUpload(context: Context): Boolean = launch(context, Intent(context, UploadActivity::class.java))
 }

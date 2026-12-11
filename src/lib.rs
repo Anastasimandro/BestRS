@@ -75,6 +75,20 @@ pub mod android_media;
 #[cfg(any(target_os = "android", test))]
 #[path = "android/downloads.rs"]
 pub mod android_downloads;
+/// The Now Playing heart (task 25): the account's rating for the song on screen and the
+/// like sent from the phone. Pure state — it returns the `Req`s — so the host compiles it
+/// and its tests run in `cargo test`; `src/android/mod.rs` re-exports it as
+/// `android::ratings`.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/ratings.rs"]
+pub mod android_ratings;
+/// Uploading music from the phone (task 25): the picked files' paths become the one
+/// `Req::Upload` the desktop's own upload sends. Pure Rust apart from the JNI method in
+/// the cdylib, so the host compiles it and its test runs in `cargo test`;
+/// `src/android/mod.rs` re-exports it as `android::uploads`.
+#[cfg(any(target_os = "android", test))]
+#[path = "android/uploads.rs"]
+pub mod android_uploads;
 mod hls;
 mod proxy;
 /// The play queue engine and its shuffle. Task 19 moved both out of `ui/` (04 §6:

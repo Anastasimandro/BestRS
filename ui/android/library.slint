@@ -46,6 +46,10 @@ export global Library {
     in property <string> filter-count;
     in property <[string]> tabs;
     in property <int> selected-tab: 0;
+    // Task 25: which `LibTab` each chip stands for, so a filtered row (the Podcasts
+    // chip only exists while Show podcasts is on) still maps a tap to its tab and the
+    // highlight lands on the right chip. Written by Rust with `tabs`.
+    in property <[int]> tab-ids;
 
     // The filter box. Two-way with its TextInput (as the Search box): typing writes it and
     // Rust writes it back on a tab change or a clear.
@@ -78,6 +82,12 @@ export global Library {
     in property <string> debug-empty-label;
     in property <string> debug-error-label;
 
+    // Task 25 (Uploads): the button that opens the file picker, whether this tab is the
+    // one it belongs to, and the line the last pick left behind ("Upload complete (2)…").
+    in property <bool> uploads-tab: false;
+    in property <string> upload-label;
+    in property <string> upload-status;
+
     callback tab-clicked(int);
     callback filter-changed(string);
     callback sort-clicked();
@@ -88,6 +98,8 @@ export global Library {
     callback download-export(int);
     callback download-delete(int);
     callback open-settings();
+    // Task 25: the Uploads tab's "Upload music" button.
+    callback upload-music();
     callback debug-seed();
     callback debug-empty();
     callback debug-error();
@@ -328,6 +340,25 @@ export component LibraryPage inherits Rectangle {
                     Library.sort-clicked();
                 }
             }
+        }
+
+        // Task 25 (Uploads): pick the audio files to send to the account. Signed out
+        // says so above the list instead (the button would have nothing to send to).
+        if Library.uploads-tab && !Library.signed-out: TextButton {
+            label: Library.upload-label;
+            clicked => {
+                Library.upload-music();
+            }
+        }
+
+        // Task 25: what the last pick did ("Upload complete (2)…"), under the button so
+        // it reads as that action's own line (the Downloads summary sits here too).
+        if Library.upload-status != "": Text {
+            text: Library.upload-status;
+            color: Palette.text-secondary;
+            font-size: Typography.footnote;
+            font-weight: Typography.footnote-weight;
+            wrap: word-wrap;
         }
 
         // The Downloads summary ("12 of 30 saved, 2 failed"), under the filter so the

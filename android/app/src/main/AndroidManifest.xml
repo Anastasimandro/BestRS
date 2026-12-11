@@ -63,6 +63,15 @@
             android:exported="false"
             android:excludeFromRecents="true" />
 
+        <!-- Task 25: the Storage Access Framework upload. One or more audio files are
+             picked and copied into the app's cache before Rust sends them to the
+             account; no storage permission (D9). Not exported: only Rust starts it, and
+             it closes itself once the copies are handed over. -->
+        <activity
+            android:name=".UploadActivity"
+            android:exported="false"
+            android:excludeFromRecents="true" />
+
         <!-- Task 22: owns the framework MediaSession, the MediaStyle notification and
              the PARTIAL_WAKE_LOCK while a song plays. Started by Rust while the app is
              in the foreground; it only goes foreground itself when playback begins. -->

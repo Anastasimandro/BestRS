@@ -1444,8 +1444,10 @@ impl LibTab {
         matches!(self, Self::Playlists | Self::Albums | Self::Artists | Self::Podcasts)
     }
 
-    /// The chip's label, through `tr!` like every string the app shows.
-    fn label(self) -> &'static str {
+    /// The chip's label, through `tr!` like every string the app shows. Public since
+    /// task 25: the cdylib builds the chip row from it (the Podcasts chip only exists
+    /// when Settings › Show podcasts is on, as on the desktop).
+    pub fn label(self) -> &'static str {
         match self {
             Self::Playlists => crate::tr!("nav-playlists"),
             Self::Songs => crate::tr!("nav-songs"),
@@ -1615,7 +1617,17 @@ impl LibraryState {
             self.set_downloads(downloads);
             return None;
         }
-        if !self.signed_in || self.loaded[self.tab.index()] || self.loading[self.tab.index()] {
+        if !self.signed_in || self.loading[self.tab.index()] {
+            return None;
+        }
+        // Task 25 ("history syncs"): History and Uploads are logs YouTube Music keeps
+        // outside this app — every visit reads them again, so songs played or uploaded
+        // on the phone show up instead of the list a previous visit left behind. The
+        // grid and Songs tabs keep what they have until their chip is tapped again.
+        if matches!(self.tab, LibTab::History | LibTab::Uploads) {
+            return self.begin(self.tab, downloads);
+        }
+        if self.loaded[self.tab.index()] {
             return None;
         }
         self.begin(self.tab, downloads)
@@ -2034,6 +2046,8 @@ pub struct LibraryLabels {
     pub download_export: &'static str,
     pub download_delete: &'static str,
     pub download_cancel: &'static str,
+    /// Task 25: the Uploads tab's "Upload music" button.
+    pub upload: &'static str,
     pub debug_seed: &'static str,
     pub debug_empty: &'static str,
     pub debug_error: &'static str,
@@ -2052,6 +2066,7 @@ pub fn library_labels() -> LibraryLabels {
         download_export: crate::tr!("android-downloads-export"),
         download_delete: crate::tr!("android-downloads-delete"),
         download_cancel: crate::tr!("android-downloads-cancel"),
+        upload: crate::tr!("nav-upload-music"),
         debug_seed: crate::tr!("android-library-debug-seed"),
         debug_empty: crate::tr!("android-library-debug-empty"),
         debug_error: crate::tr!("android-library-debug-error"),
@@ -2077,6 +2092,24 @@ pub fn download_export_failed() -> &'static str {
 /// Wi-Fi only on.
 pub fn download_wifi_note() -> &'static str {
     crate::tr!("android-downloads-wifi")
+}
+
+/// Task 25: the line under the Uploads tab once `Resp::Uploaded` says how the pick went:
+/// everything up, some refused, or none — with the refused files named, as the desktop's
+/// own upload report does.
+pub fn upload_finished(done: usize, failed: &[String]) -> String {
+    if failed.is_empty() {
+        crate::tr!("status-upload-complete", count = done)
+    } else if done == 0 {
+        crate::tr!("status-upload-failed", details = failed.join(", "))
+    } else {
+        crate::tr!("status-upload-partial", count = done, details = failed.join(", "))
+    }
+}
+
+/// Task 25: the file picker itself could not be opened (no activity took the intent).
+pub fn upload_picker_failed() -> &'static str {
+    crate::tr!("android-uploads-picker-failed")
 }
 
 /// The sort button's label: "Sort: Recent" and so on, assembled through Fluent so a
@@ -2179,6 +2212,9 @@ pub struct PlayerLabels {
     pub seek: &'static str,
     pub move_up: &'static str,
     pub move_down: &'static str,
+    /// Task 25: the Now Playing heart, its two states' accessible names.
+    pub like: &'static str,
+    pub unlike: &'static str,
 }
 
 pub fn player_labels() -> PlayerLabels {
@@ -2198,6 +2234,8 @@ pub fn player_labels() -> PlayerLabels {
         seek: crate::tr!("ui-seek"),
         move_up: crate::tr!("player-move-up"),
         move_down: crate::tr!("player-move-down"),
+        like: crate::tr!("ui-like"),
+        unlike: crate::tr!("ui-unlike"),
     }
 }
 
@@ -2600,6 +2638,12 @@ pub struct Controller {
     lyrics: RefCell<LyricsState>,
     /// Task 24: the runs of albums and playlists being downloaded, for the Downloads tab.
     downloads: RefCell<Downloads>,
+    /// Task 25: the Now Playing heart — the account's rating for the song on screen and
+    /// the like sent from the phone (instant locally, confirmed by the account).
+    likes: RefCell<crate::android_ratings::Likes>,
+    /// Task 25: the line under the Uploads tab after a pick went up ("Upload complete
+    /// (2)…"), cleared when the picker opens again. Empty when there is nothing to say.
+    upload_status: RefCell<String>,
     /// The audio engine, so a play can install its generation (`wanted_gen`/`staged_gen`)
     /// and the controls can pause and resume. The engine itself is the task 06 one.
     audio: AudioHandle,
@@ -2649,6 +2693,8 @@ impl Controller {
             playback: RefCell::new(Playback::new()),
             lyrics: RefCell::new(LyricsState::new()),
             downloads: RefCell::new(Downloads::new()),
+            likes: RefCell::new(crate::android_ratings::Likes::new()),
+            upload_status: RefCell::new(String::new()),
             audio,
             audio_events,
             started: std::time::Instant::now(),
@@ -2943,6 +2989,11 @@ impl Controller {
         if duration > 0 {
             view.duration_ms = duration;
         }
+        // Task 25: the heart reads as the account has it for the song on screen; it
+        // exists only signed in with a song to like.
+        let (liked, can_like) = self.likes.borrow().view(&view.track_id, self.logged_in.get());
+        view.liked = liked;
+        view.can_like = can_like;
         view
     }
 
@@ -3256,6 +3307,24 @@ impl Controller {
         self.changed.set(true);
     }
 
+    /// The Now Playing heart tapped (task 25): the state flips at once, so the next frame
+    /// already shows it ("reflected instantly"), and the like goes to the account to be
+    /// confirmed there ("persists"). Signed out the button does not exist, and with no
+    /// song there is nothing to like.
+    pub fn toggle_like(&self) {
+        let id = match self.playback.borrow().playing_track() {
+            Some(track) => crate::android_ratings::rating_id(track),
+            None => return,
+        };
+        let ask = self.likes.borrow_mut().toggle(&id, self.logged_in.get());
+        if let Some(req) = ask {
+            let liked = self.likes.borrow().view(&id, true).0;
+            log::info!("ratings: {} {id}", if liked { "liking" } else { "unliking" });
+            self.backend.request(req);
+        }
+        self.changed.set(true);
+    }
+
     /// Stores the list's scroll offset so a pop and return keeps the position.
     pub fn set_collection_scroll(&self, y: f64) {
         self.collection.borrow_mut().set_scroll(y);
@@ -3324,6 +3393,19 @@ impl Controller {
 
     pub fn library(&self) -> LibraryView {
         self.library.borrow().view()
+    }
+
+    /// Task 25: the line under the Uploads tab once a pick went up. Empty until there is
+    /// something to say; the cdylib writes it into the `Library` global with the rest of
+    /// the page (02 §2: Slint only ever reads).
+    pub fn upload_status(&self) -> String {
+        self.upload_status.borrow().clone()
+    }
+
+    /// The picker is opening: the previous pick's line is not about this one.
+    pub fn clear_upload_status(&self) {
+        self.upload_status.borrow_mut().clear();
+        self.changed.set(true);
     }
 
     // ------------------------------------------------------- task 24: downloads
@@ -3615,6 +3697,18 @@ impl Controller {
                 changed = true;
             }
         }
+        // Task 25: the Now Playing heart follows the song on screen. A new song asks the
+        // account for its stored rating once (signed in only), so the button shows what
+        // YouTube Music has rather than what this session did; a song that is already
+        // known, being read or being written costs nothing here. No repaint is owed for
+        // asking — `publish_player` runs every tick and the answer arrives with its own
+        // `changed`.
+        if let Some(track) = self.playback.borrow().playing_track().cloned() {
+            let id = crate::android_ratings::rating_id(&track);
+            if let Some(req) = self.likes.borrow_mut().ensure(&id, self.logged_in.get()) {
+                self.backend.request(req);
+            }
+        }
         changed
     }
 
@@ -3670,6 +3764,9 @@ impl Controller {
                 }
                 Resp::LoggedIn(on) => {
                     let was = self.logged_in.replace(on);
+                    // Task 25: another account (or none) has its own ratings, so the
+                    // heart starts over and asks the new session for the song on screen.
+                    *self.likes.borrow_mut() = crate::android_ratings::Likes::new();
                     #[cfg(target_os = "android")]
                     if was && !on {
                         // Task 22: the notification has no sign-in surface of its own, but
@@ -3750,6 +3847,36 @@ impl Controller {
                             collection.view.saved = matches!(change, crate::backend::PlaylistChange::SavedToLibrary);
                         }
                     }
+                    changed = true;
+                }
+                // Task 25: the Now Playing heart. The tap was already shown locally, so
+                // these only confirm it — or roll it back when the account refuses, so
+                // the screen never claims a like YouTube Music does not have.
+                Resp::Liked { video_id, like, .. } => {
+                    self.likes.borrow_mut().on_liked(&video_id, like);
+                    changed = true;
+                }
+                Resp::LikedMany { video_ids, failed, like, .. } => {
+                    for id in &video_ids {
+                        self.likes.borrow_mut().on_liked(id, like);
+                    }
+                    for id in &failed {
+                        log::warn!("ratings: the like of {id} was refused (like={like})");
+                        self.likes.borrow_mut().on_liked_failed(id, like);
+                    }
+                    changed = true;
+                }
+                Resp::SongRating { video_id, round, rating } => {
+                    self.likes.borrow_mut().on_song_rating(&video_id, round, rating);
+                    changed = true;
+                }
+                // Task 25: the picked files went up (or didn't). The line under the
+                // Uploads tab says how it went; the list itself follows through the
+                // `Resp::Uploads` the backend sends once YouTube processes them.
+                Resp::Uploaded { done, failed } => {
+                    let status = upload_finished(done, &failed);
+                    log::info!("uploads: {status}");
+                    self.upload_status.replace(status);
                     changed = true;
                 }
                 // Task 21: the lyrics the open panel asked for. An answer for a song the
@@ -4761,6 +4888,38 @@ mod tests {
             assert!(view.error.is_some(), "{tab:?} has an error state");
             assert!(!view.empty && !view.no_matches, "{tab:?} shows the error, not another state");
         }
+    }
+
+    // Task 25: History and Uploads are logs YouTube Music keeps outside this app, so a
+    // visit reads them again — songs played or uploaded on the phone show up instead of
+    // the list a previous visit left behind ("history syncs").
+    #[test]
+    fn history_and_uploads_are_read_again_on_every_visit() {
+        let mut lib = LibraryState::new();
+        lib.on_logged_in(true);
+        assert_eq!(lib.open(LibTab::History, &[]), Some(LibRequest::History));
+        lib.on_history(&[]);
+        assert_eq!(lib.open(LibTab::History, &[]), Some(LibRequest::History), "the log is re-read, not kept");
+        lib.on_history(&[]);
+        assert_eq!(lib.open(LibTab::Uploads, &[]), Some(LibRequest::Uploads));
+        lib.on_uploads(&[]);
+        assert_eq!(lib.open(LibTab::Uploads, &[]), Some(LibRequest::Uploads), "uploads too");
+        // The other tabs still keep what they have: only their chip asks again.
+        assert_eq!(lib.open(LibTab::Playlists, &[]), Some(LibRequest::Library));
+        lib.on_library(&library_page(vec![], vec![], vec![], vec![]));
+        assert_eq!(lib.open(LibTab::Playlists, &[]), None, "the grid keeps its first answer");
+        assert_eq!(lib.select(LibTab::Playlists, &[]), Some(LibRequest::Library), "the chip refreshes");
+    }
+
+    // Task 25: the line under the Uploads tab, from the desktop's own upload report ids.
+    #[test]
+    fn the_upload_line_says_how_it_went() {
+        assert_eq!(upload_finished(2, &[]), crate::tr!("status-upload-complete", count = 2));
+        assert_eq!(upload_finished(1, &["b.mp3".to_owned()]), crate::tr!("status-upload-partial", count = 1, details = "b.mp3"));
+        assert_eq!(
+            upload_finished(0, &["a.mp3".to_owned(), "b.mp3".to_owned()]),
+            crate::tr!("status-upload-failed", details = "a.mp3, b.mp3")
+        );
     }
 
     #[test]

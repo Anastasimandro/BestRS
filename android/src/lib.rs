@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 
 /// Task 23: the sign-in WebView (`LoginActivity`) hands the captured youtube.com cookies
 /// here, read off the WebView's own jar. Kotlin sends the cookie header only; the backend
@@ -33,6 +33,28 @@ extern "system" fn Java_io_bestrs_LoginBridge_nativeCookie<'caller>(
         .with_env(|env| -> jni::errors::Result<()> {
             let cookie = cookie.mutf8_chars(env)?.to_string();
             ytm_rs::android::login::on_cookie(cookie);
+            Ok(())
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+/// Task 25: the file picker hands the chosen audio files' paths here (one per line, as
+/// `UploadActivity` copied them into the app's cache) and they become the one
+/// `Req::Upload` the desktop's own "Upload music" sends. Like the sign-in cookie this is
+/// a state event — once per pick, never per frame (02 §4) — and it runs on the picker's
+/// worker thread, so it goes through the `Send` sink to the backend instead of touching
+/// the controller's single-threaded state. Declared as an instance native method on the
+/// Kotlin `object UploadBridge` (no `@JvmStatic`, like `LoginBridge`).
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_bestrs_UploadBridge_nativeFiles<'caller>(
+    mut unowned: jni::EnvUnowned<'caller>,
+    _this: jni::objects::JObject<'caller>,
+    files: jni::objects::JString<'caller>,
+) {
+    unowned
+        .with_env(|env| -> jni::errors::Result<()> {
+            let joined = files.mutf8_chars(env)?.to_string();
+            ytm_rs::android::uploads::on_files(joined);
             Ok(())
         })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
@@ -191,6 +213,16 @@ fn android_main(app: slint::android::AndroidApp) {
     // where it happens, with the reason in the log.
     ytm_rs::android::platform::init();
 
+    // The settings are read as soon as filesDir is known, because one of them has to be
+    // in effect before the controller exists: task 25's "Show podcasts" tells the
+    // parsers to drop shows and episodes, and `Controller::new` asks for the first Home
+    // feed the moment it is built. The theme needs the window (below) and applies this
+    // same copy; nothing reads the file twice.
+    let settings = Rc::new(RefCell::new(ytm_rs::android::settings::load(
+        ytm_rs::android::platform::data_dir(),
+    )));
+    ytm_rs::android::platform::set_podcasts(settings.borrow().show_podcasts);
+
     // Task 22: the playback service and its framework MediaSession. Rust starts it now,
     // while the app is in the foreground and allowed to; the service stays a plain
     // background service until playback begins, then takes the notification and the
@@ -283,6 +315,13 @@ fn android_main(app: slint::android::AndroidApp) {
                 let backend = backend.clone();
                 move |req| backend.request(req)
             }));
+            // Task 25: the file picker's chosen files go to the same backend the same
+            // way (a `Send` sink: the picker's worker thread sends, the backend's own
+            // runtime uploads them file by file).
+            ytm_rs::android::uploads::install(std::sync::Arc::new({
+                let backend = backend.clone();
+                move |req| backend.request(req)
+            }));
             let images = Rc::new(ytm_rs::android::images::ImagePipeline::new(&backend));
             // Task 19: the playback state gets the engine (to install play generations and
             // pause/resume) and its event channel (to advance the queue when a song ends).
@@ -357,7 +396,6 @@ fn android_main(app: slint::android::AndroidApp) {
     // from `filesDir/settings.json`, so the app comes back on what the user picked; from
     // the first frame the screen is fully themed, and a switch repaints in one frame.
     let (system_dark, font_scale) = ytm_rs::android::platform::ui_configuration();
-    let settings = Rc::new(RefCell::new(ytm_rs::android::settings::load(ytm_rs::android::platform::data_dir())));
     apply_theme_from_settings(&window, &settings.borrow(), system_dark);
     window.global::<Typography>().set_font_scale(font_scale);
 
@@ -507,6 +545,12 @@ fn android_main(app: slint::android::AndroidApp) {
         artist.set_similar_label(labels.similar.into());
         artist.set_about_label(labels.about.into());
     }
+    // Task 25: which `LibTab` each Library chip stands for. The row is filtered when
+    // podcasts are hidden, so a chip's position is no longer the tab's own index and
+    // the mapping lives here, written by `publish_library_tabs` and read by the click
+    // handler and by `publish_library`'s selected-chip.
+    let library_tab_ids: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+
     // Task 16's Library strings: the eight tab labels (the desktop's navigation ids), the
     // filter and sort controls, and the debug demo probe's labels.
     {
@@ -524,14 +568,20 @@ fn android_main(app: slint::android::AndroidApp) {
         library.set_download_delete_label(labels.download_delete.into());
         library.set_download_cancel_label(labels.download_cancel.into());
         library.set_download_status("".into());
+        // Task 25: the Uploads tab's "Upload music" button and its result line.
+        library.set_upload_label(labels.upload.into());
+        library.set_upload_status("".into());
         // The gear that opens Settings (task 17): its accessible label is Settings'
         // own title, so the two never drift.
         library.set_settings_label(ytm_rs::android::settings::labels().title.into());
         library.set_debug_seed_label(labels.debug_seed.into());
         library.set_debug_empty_label(labels.debug_empty.into());
         library.set_debug_error_label(labels.debug_error.into());
-        let tabs: Vec<SharedString> = labels.tabs.iter().map(|label| (*label).into()).collect();
-        library.set_tabs(ModelRc::new(VecModel::from(tabs)));
+        // Task 25: the chip row itself. It is built here rather than in the .slint file
+        // so the Podcasts chip can exist only while Settings › Show podcasts is on (as
+        // on the desktop, `ui/pages.rs`); `tab-ids` maps a chip's position back to its
+        // `LibTab`, which is what the click handler asks the controller for.
+        publish_library_tabs(&window, settings.borrow().show_podcasts, &library_tab_ids);
     }
     {
         let nav = nav.clone();
@@ -986,8 +1036,12 @@ fn android_main(app: slint::android::AndroidApp) {
         // 18-22), so rows are logged until then. Downloads come from this phone.
         {
             let (controller, images, weak) = (controller.clone(), images.clone(), window.as_weak());
+            let tab_ids = library_tab_ids.clone();
             window.global::<Library>().on_tab_clicked(move |index| {
-                controller.select_library_tab(index.max(0) as usize);
+                // Task 25: the chip's position maps back to its `LibTab`, so hiding the
+                // Podcasts chip cannot shift every tab after it.
+                let tab = tab_ids.borrow().get(usize::try_from(index).unwrap_or(0)).copied().unwrap_or(0);
+                controller.select_library_tab(tab);
                 if let Some(window) = weak.upgrade() {
                     publish_library(&window, &controller, &images);
                 }
@@ -1071,6 +1125,28 @@ fn android_main(app: slint::android::AndroidApp) {
                 let opened = controller.download_file(index.max(0) as usize).is_some_and(|path| ytm_rs::android::platform::export_file(&path));
                 if !opened && let Some(window) = weak.upgrade() {
                     window.global::<Library>().set_download_status(ytm_rs::android::controller::download_export_failed().into());
+                }
+            });
+        }
+        // Task 25: the Uploads tab's "Upload music" button. `MainActivity` is a
+        // NativeActivity and cannot start a picker itself (the same reason as
+        // ExportActivity), so a small Activity opens the SAF picker, copies the chosen
+        // files into the app's cache and returns their paths over JNI; they leave as one
+        // `Req::Upload` and the result line comes back with `Resp::Uploaded`.
+        {
+            let controller = controller.clone();
+            let weak = window.as_weak();
+            window.global::<Library>().on_upload_music(move || {
+                // The previous pick's line is not about this one; the status is written
+                // here as well as in the controller so the button feels immediate.
+                controller.clear_upload_status();
+                if let Some(window) = weak.upgrade() {
+                    window.global::<Library>().set_upload_status("".into());
+                }
+                if !ytm_rs::android::platform::open_upload()
+                    && let Some(window) = weak.upgrade()
+                {
+                    window.global::<Library>().set_upload_status(ytm_rs::android::controller::upload_picker_failed().into());
                 }
             });
         }
@@ -1209,6 +1285,20 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
+        // Task 25: the Now Playing heart. The controller flips the state before the
+        // request leaves, and this publishes it at once, so the tap is visible in the
+        // next frame whether or not the network has answered (the acceptance's
+        // "reflected instantly"); `Resp::Liked` confirms or rolls it back later.
+        {
+            let (controller, images, weak, now, queue) =
+                (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
+            window.global::<Player>().on_toggle_like(move || {
+                controller.toggle_like();
+                if let Some(window) = weak.upgrade() {
+                    publish_player(&window, &controller, &images, now.get(), queue.get());
+                }
+            });
+        }
         {
             let (controller, images, weak, now, queue) =
                 (controller.clone(), images.clone(), window.as_weak(), now_open.clone(), queue_open.clone());
@@ -1304,6 +1394,8 @@ fn android_main(app: slint::android::AndroidApp) {
         let weak = window.as_weak();
         let store = settings.clone();
         let controller = controller.clone();
+        let images = images.clone();
+        let tab_ids = library_tab_ids.clone();
         let battery = battery_exempt.clone();
         window.global::<Settings>().on_toggle(move |key| {
             let Some(window) = weak.upgrade() else { return };
@@ -1320,6 +1412,22 @@ fn android_main(app: slint::android::AndroidApp) {
                 controller.set_playback_settings(s.autoplay, s.gapless, s.hide_explicit);
                 // Task 24: the Quality toggle reaches the resolver at once, as on the desktop.
                 controller.set_high_quality(s.high_quality_audio);
+            }
+            // Task 25: "Show podcasts" reaches the parsers at once (shows and episodes
+            // are dropped wherever YouTube Music lists them), the Library's chip row
+            // drops or regains the Podcasts chip, and the page leaves that tab rather
+            // than showing one the setting hides — the desktop's `set_show_podcasts`.
+            if ytm_rs::android::settings::Toggle::from_index(key) == Some(ytm_rs::android::settings::Toggle::ShowPodcasts) {
+                let on = store.borrow().show_podcasts;
+                ytm_rs::android::platform::set_podcasts(on);
+                publish_library_tabs(&window, on, &tab_ids);
+                if let (Some(controller), Some(images)) = (controller.as_ref(), images.as_ref()) {
+                    let on_podcasts = controller.library().tab == ytm_rs::android::controller::LibTab::Podcasts.index() as i32;
+                    if !on && on_podcasts {
+                        controller.select_library_tab(ytm_rs::android::controller::LibTab::Playlists.index());
+                    }
+                    publish_library(&window, controller, images);
+                }
             }
             publish_settings(&window, &store.borrow(), signed_in(controller.as_ref()), battery.get(), status_message(saved));
         });
@@ -1801,6 +1909,9 @@ fn apply_player_labels(window: &MainWindow) {
     p.set_seek_label(labels.seek.into());
     p.set_move_up_label(labels.move_up.into());
     p.set_move_down_label(labels.move_down.into());
+    // Task 25: the heart's two accessible names ("Like" / "Remove like").
+    p.set_like_label(labels.like.into());
+    p.set_unlike_label(labels.unlike.into());
 }
 
 /// Task 21: the lyrics screen's fixed strings, through `tr!` in the shared library, and
@@ -1851,6 +1962,9 @@ fn publish_player(
     p.set_shuffled(view.shuffled);
     p.set_repeat_on(view.repeat_on);
     p.set_repeat_one(view.repeat_one);
+    // Task 25: the heart's state for the song on screen (signed in with a song only).
+    p.set_liked(view.liked);
+    p.set_can_like(view.can_like);
 }
 
 /// Task 20: rebuilds the queue sheet's model from the controller. Called when the queue
@@ -2253,7 +2367,14 @@ fn publish_library(
 ) {
     let view = controller.library();
     let library = window.global::<Library>();
-    library.set_selected_tab(view.tab);
+    // Task 25: the selected chip is its position in the filtered row, not the tab's own
+    // index (the Podcasts chip may be missing), so the highlight follows the chip.
+    let selected = library
+        .get_tab_ids()
+        .iter()
+        .position(|&tab| tab == view.tab)
+        .unwrap_or(0);
+    library.set_selected_tab(selected as i32);
     library.set_loading(view.loading);
     library.set_error(view.error.unwrap_or_default().into());
     library.set_signed_out(view.signed_out);
@@ -2275,6 +2396,14 @@ fn publish_library(
     // index is the controller's own, so the page does not guess.
     let downloads_tab = view.tab == ytm_rs::android::controller::LibTab::Downloads.index() as i32;
     library.set_downloads_tab(downloads_tab);
+    // Task 25: the Uploads tab's "Upload music" button, and the line the last pick left
+    // behind ("Upload complete (2)…"). The text is only written when it changed, so a
+    // repaint is not spent on an identical string.
+    library.set_uploads_tab(view.tab == ytm_rs::android::controller::LibTab::Uploads.index() as i32);
+    let upload_status = controller.upload_status();
+    if library.get_upload_status().as_str() != upload_status {
+        library.set_upload_status(upload_status.into());
+    }
     let runs: Vec<DownloadRunItem> = controller
         .download_runs()
         .into_iter()
@@ -2317,6 +2446,26 @@ fn publish_library(
         })
         .collect();
     library.set_grid_rows(ModelRc::new(VecModel::from(grid_rows)));
+}
+
+/// Task 25: the Library's chip row. Every tab of `LibTab::ALL`, minus the Podcasts one
+/// while Settings › Show podcasts is off (the desktop filters the same way in
+/// `ui/pages.rs`), written as the chip labels plus the `LibTab` each chip stands for —
+/// the ids live in `library_tab_ids`, so hiding a chip cannot shift the mapping. Called
+/// at startup and on that toggle; never per frame (02 §4).
+fn publish_library_tabs(window: &MainWindow, show_podcasts: bool, ids: &Rc<RefCell<Vec<usize>>>) {
+    use ytm_rs::android::controller::LibTab;
+    let tabs: Vec<(usize, SharedString)> = LibTab::ALL
+        .iter()
+        .copied()
+        .filter(|tab| show_podcasts || *tab != LibTab::Podcasts)
+        .map(|tab| (tab.index(), SharedString::from(tab.label())))
+        .collect();
+    *ids.borrow_mut() = tabs.iter().map(|(index, _)| *index).collect();
+    let labels: Vec<SharedString> = tabs.into_iter().map(|(_, label)| label).collect();
+    window
+        .global::<Library>()
+        .set_tabs(ModelRc::new(VecModel::from(labels)));
 }
 
 /// One decoded picture for a page header (album art, artist banner), through the pipeline.

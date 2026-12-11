@@ -10,6 +10,9 @@ import { ComponentState } from "types.slint";
 export component Glyph inherits Rectangle {
     in property <int> kind: 0;
     in property <color> tint: Palette.text-primary;
+    // Task 25: a glyph with two states (the heart) draws its outline when off and its
+    // filled shape when on; every other kind ignores it.
+    in property <bool> filled: false;
     width: 24px;
     height: 24px;
     accessible-role: none;
@@ -342,6 +345,23 @@ export component Glyph inherits Rectangle {
         stroke-width: 2px;
         width: 24px; height: 24px;
     }
+    // 22: the heart of the Now Playing like (task 25). Outline while the song is not
+    // liked, filled once the account has it, so the state reads at a glance; the tint
+    // (accent when active) comes from the button around it. Cubic curves only, the same
+    // shape both ways, so the glyph is drawn from the commands every other kind uses.
+    if root.kind == 22 && !root.filled: Path {
+        commands: "M 12 21 C 12 21 3 14.5 3 8.5 C 3 5.5 5.5 3 8.5 3 C 10.2 3 11.5 3.9 12 5 C 12.5 3.9 13.8 3 15.5 3 C 18.5 3 21 5.5 21 8.5 C 21 14.5 12 21 12 21 Z";
+        stroke: root.tint;
+        stroke-width: 2px;
+        width: 24px;
+        height: 24px;
+    }
+    if root.kind == 22 && root.filled: Path {
+        commands: "M 12 21 C 12 21 3 14.5 3 8.5 C 3 5.5 5.5 3 8.5 3 C 10.2 3 11.5 3.9 12 5 C 12.5 3.9 13.8 3 15.5 3 C 18.5 3 21 5.5 21 8.5 C 21 14.5 12 21 12 21 Z";
+        fill: root.tint;
+        width: 24px;
+        height: 24px;
+    }
 }
 
 // A 48 dp square button with a glyph. 07 §10: the target is never smaller than this.
@@ -354,6 +374,8 @@ export component IconButton inherits Rectangle {
     // A toggle that is on (shuffle, repeat): the glyph takes the accent, the button keeps
     // its quiet fill, so it reads as active without the weight of a filled button.
     in property <bool> active: false;
+    // Task 25: pass a two-state glyph (the heart) its filled shape; ignored otherwise.
+    in property <bool> filled: false;
     callback clicked();
 
     width: 48px;
@@ -368,6 +390,7 @@ export component IconButton inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         kind: root.kind;
+        filled: root.filled;
         tint: root.accent ? Palette.background : (root.active ? Palette.accent : Palette.text-primary);
     }
 
