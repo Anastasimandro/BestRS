@@ -24,7 +24,9 @@ export global Typography {
     out property <int> large-title-weight: 800;
     out property <length> title: 22px * font-scale;
     out property <int> title-weight: 600;
-    out property <length> section-header: 20px * font-scale;
+    // Task 25b: the desktop's `app.heading_px` / `heading_weight` (preset.rs) — section
+    // headers are 24 bold, not 20.
+    out property <length> section-header: 24px * font-scale;
     out property <int> section-header-weight: 800;
     out property <length> body: 17px * font-scale;
     out property <int> body-weight: 400;
@@ -32,6 +34,28 @@ export global Typography {
     out property <int> callout-weight: 400;
     out property <length> subhead: 15px * font-scale;
     out property <int> subhead-weight: 400;
+    // Task 25b: the desktop's song row title (`widgets.rs` track_row: semibold 14.5) and
+    // bar title (`chrome.bar_title_px` 15 bold). The row title is the single most repeated
+    // text in the app, so it has its own role instead of borrowing `body` (17 regular).
+    out property <length> row-title: 15px * font-scale;
+    out property <int> row-title-weight: 600;
+    // Task 25b: the desktop's `chip_look` chip label (weighted 13.5) and mood button
+    // (`mood_button`: semibold 14.5).
+    out property <length> chip-label: 13.5px * font-scale;
+    out property <int> chip-label-weight: 600;
+    out property <length> mood-label: 14.5px * font-scale;
+    out property <int> mood-label-weight: 600;
+    // Task 25b: the desktop card title (`CardLook.title_px` 14.5 semibold).
+    out property <length> card-title: 14.5px * font-scale;
+    out property <int> card-title-weight: 600;
+    out property <length> bar-title: 15px * font-scale;
+    out property <int> bar-title-weight: 800;
+    // Task 25b: the desktop Now Playing title (`now_playing.title_px` 25, bold).
+    out property <length> np-title: 25px * font-scale;
+    out property <int> np-title-weight: 800;
+    // Task 25b: the desktop album/playlist header title (`app.header_title_px` 40 bold).
+    out property <length> header-title: 40px * font-scale;
+    out property <int> header-title-weight: 800;
     out property <length> footnote: 13px * font-scale;
     out property <int> footnote-weight: 400;
     out property <length> caption: 11px * font-scale;

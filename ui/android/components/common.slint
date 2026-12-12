@@ -381,9 +381,12 @@ export component IconButton inherits Rectangle {
     width: 48px;
     height: 48px;
     border-radius: 24px;
+    // Task 25b: the desktop's icon buttons are bare at rest and only paint a halo while
+    // hovered/pressed (`widgets.rs` icon_button). Touch has no hover, so the halo is the
+    // pressed state; the 48 dp target still covers the whole square.
     background: root.accent
         ? (root.highlighted ? Palette.accent-pressed : Palette.accent)
-        : (root.highlighted || touch.pressed ? Palette.separator : Palette.control-fill);
+        : (root.highlighted || touch.pressed ? Palette.separator : Palette.control-fill.with-alpha(0.0));
     opacity: root.enabled ? 1.0 : 0.38;
 
     Glyph {
@@ -416,23 +419,41 @@ export component TextButton inherits Rectangle {
     in property <bool> highlighted: false;
     callback clicked();
 
-    width: content.preferred-width;
+    // Task 25b: the desktop pill is 38 dp high with 18 dp side padding and semibold 14
+    // (`widgets.rs` pill_button). Keep the 48 dp touch target, but draw the visible pill
+    // at 38 so a row of buttons reads like the desktop instead of 48 dp lozenges.
+    width: label-text.preferred-width + 36px;
     height: 48px;
-    border-radius: 24px;
-    background: root.accent
-        ? (touch.pressed ? Palette.accent-pressed : Palette.accent)
-        : (root.highlighted || touch.pressed ? Palette.control-fill : Palette.surface);
+    background: Palette.control-fill.with-alpha(0.0);
     opacity: root.enabled ? 1.0 : 0.38;
 
+    button := Rectangle {
+        x: 0;
+        y: 5px;
+        width: parent.width;
+        height: 38px;
+        border-radius: 19px;
+        // `accent` is the desktop's `primary`: the text colour is the fill and the page
+        // is the ink (the Refine preset has `accent_primary: false`), not the red accent.
+        background: root.accent
+            ? (touch.pressed ? Palette.text-secondary : Palette.text-primary)
+            : (root.highlighted || touch.pressed ? Palette.control-fill : Palette.surface);
+        animate background { duration: 120ms; }
+    }
+
     content := HorizontalLayout {
+        x: 0;
+        y: 5px;
+        width: parent.width;
+        height: 38px;
         padding-left: 18px;
         padding-right: 18px;
         alignment: center;
 
-        Text {
+        label-text := Text {
             text: root.label;
             color: root.accent ? Palette.background : Palette.text-primary;
-            font-size: 15px;
+            font-size: 14px;
             font-weight: 600;
             vertical-alignment: center;
         }
@@ -448,7 +469,6 @@ export component TextButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
-    animate background { duration: 120ms; }
 }
 
 // The loading/error mark shared by the compact components: a dot that pulses while the

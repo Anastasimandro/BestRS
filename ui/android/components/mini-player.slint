@@ -9,7 +9,7 @@
 import { Palette } from "../palette.slint";
 import { Typography } from "../theme/typography.slint";
 import { ComponentState } from "types.slint";
-import { IconButton } from "common.slint";
+import { Glyph, IconButton } from "common.slint";
 
 export component MiniPlayer inherits Rectangle {
     in property <ComponentState> state: ComponentState.normal;
@@ -24,8 +24,11 @@ export component MiniPlayer inherits Rectangle {
     callback toggle-play();
     callback next();
 
-    height: 64px;
-    border-radius: Palette.radius-xl;
+    // Task 25b: the desktop's floating bar is `chrome.bar_height` 60 with `bar_radius` 50
+    // (a pill) and a 40 dp thumb; only the visible pill changes, the controls keep their
+    // 48 dp targets.
+    height: 60px;
+    border-radius: 30px;
     background: Palette.surface-elevated;
     opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
     accessible-role: groupbox;
@@ -47,7 +50,7 @@ export component MiniPlayer inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
-        border-radius: Palette.radius-xl;
+        border-radius: 30px;
         background: Palette.control-fill;
         opacity: open-touch.pressed || root.state == ComponentState.pressed ? 0.5 : 0.0;
         animate opacity { duration: 120ms; }
@@ -78,14 +81,16 @@ export component MiniPlayer inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 8px;
+        // Task 25b: the desktop bar's 40 dp thumb and `bar_title_px` 15 bold; the 14 dp
+        // side pad is the mobile version of the desktop's 24 (a phone loses more width).
+        padding-left: 14px;
         padding-right: 8px;
-        spacing: 10px;
+        spacing: 12px;
 
         Rectangle {
-            width: 48px;
-            height: 48px;
-            border-radius: Palette.radius-m;
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
             background: Palette.control-fill;
             cross-axis-self-alignment: center;
 
@@ -101,13 +106,13 @@ export component MiniPlayer inherits Rectangle {
         VerticalLayout {
             vertical-stretch: 1;
             alignment: center;
-            spacing: 2px;
+            spacing: 1px;
 
             Text {
                 text: root.title;
                 color: Palette.text-primary;
-                font-size: Typography.subhead;
-                font-weight: 600;
+                font-size: Typography.bar-title;
+                font-weight: Typography.bar-title-weight;
                 overflow: elide;
                 wrap: no-wrap;
             }
@@ -122,14 +127,33 @@ export component MiniPlayer inherits Rectangle {
             }
         }
 
-        IconButton {
-            kind: root.playing ? 1 : 0;
-            label: root.playing ? root.pause-label : root.play-label;
-            enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
-            accent: true;
-            clicked => {
-                root.toggle-play();
+        // Task 25b: the Refine bar draws its play button bare (`play_button: "bare"`),
+        // so the icon is a plain glyph inside a 48 dp target, not a filled accent circle.
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: 24px;
+            cross-axis-self-alignment: center;
+            accessible-role: button;
+            accessible-label: root.playing ? root.pause-label : root.play-label;
+            accessible-enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+
+            Glyph {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                kind: root.playing ? 1 : 0;
+                tint: Palette.text-primary;
             }
+
+            play-touch := TouchArea {
+                enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+                clicked => {
+                    root.toggle-play();
+                }
+            }
+
+            background: play-touch.pressed ? Palette.control-fill : Palette.control-fill.with-alpha(0.0);
+            animate background { duration: 120ms; }
         }
 
         IconButton {

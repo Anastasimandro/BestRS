@@ -129,10 +129,12 @@ export component HomePage inherits Rectangle {
         body := VerticalLayout {
             width: parent.width;
             padding-top: root.safe-top + Palette.spacing-unit * 4;
-            padding-left: Palette.spacing-unit * 4;
-            padding-right: Palette.spacing-unit * 4;
+            // Task 25b: the desktop page's ~20 dp side inset (`pages.rs`).
+            padding-left: Palette.spacing-unit * 5;
+            padding-right: Palette.spacing-unit * 5;
             padding-bottom: Palette.spacing-unit * 10;
-            spacing: Palette.spacing-unit * 5;
+            // Task 25b: the desktop's 26 dp between shelf groups (`shelf_header`).
+            spacing: Palette.spacing-unit * 6 + 2px;
 
             Text {
                 text: Home.title-label;
@@ -220,6 +222,9 @@ export component HomePage inherits Rectangle {
                         font-size: Typography.section-header;
                         font-weight: Typography.section-header-weight;
                     }
+                    // Task 25b: the desktop's 12 dp between a section title and its rows
+                    // (`shelf_header`); a spacer, not the layout spacing, so rows stay tight.
+                    Rectangle { height: 12px; }
                     for row[j] in shelf.rows: TrackRow {
                         title: row.title;
                         artist: row.artist;

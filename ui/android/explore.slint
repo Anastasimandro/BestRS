@@ -68,7 +68,9 @@ component MoodButton inherits Rectangle {
     in property <MoodItem> item;
     callback clicked();
 
-    width: max(content.preferred-width, 120px);
+    // Task 25b: the desktop lays mood buttons out in columns of ~190 dp at the phone's
+    // width (`mood_grid`: 190 + 14 gap), so a 190 dp minimum keeps the same density.
+    width: max(content.preferred-width, 190px);
     height: 48px;
     border-radius: Palette.radius-m;
     background: touch.pressed ? Palette.control-fill : Palette.surface;
@@ -92,8 +94,8 @@ component MoodButton inherits Rectangle {
         Text {
             text: root.item.title;
             color: Palette.text-primary;
-            font-size: Typography.subhead;
-            font-weight: 600;
+            font-size: Typography.mood-label;
+            font-weight: Typography.mood-label-weight;
             vertical-alignment: center;
             overflow: elide;
             wrap: no-wrap;
@@ -125,7 +127,8 @@ component MoodRow inherits Rectangle {
         content-height: self.height;
         row := HorizontalLayout {
             height: 48px;
-            spacing: Palette.spacing-unit * 2;
+            // Task 25b: the desktop's mood grid gap (`mood_grid`: 14).
+            spacing: Palette.spacing-unit * 3 + 2px;
             for mood[m] in root.moods: MoodButton {
                 item: mood;
                 clicked => {
@@ -157,10 +160,12 @@ export component ExplorePage inherits Rectangle {
 
         body := VerticalLayout {
             padding-top: root.safe-top + Palette.spacing-unit * 4;
-            padding-left: Palette.spacing-unit * 4;
-            padding-right: Palette.spacing-unit * 4;
+            // Task 25b: the desktop page's ~20 dp side inset.
+            padding-left: Palette.spacing-unit * 5;
+            padding-right: Palette.spacing-unit * 5;
             padding-bottom: Palette.spacing-unit * 10;
-            spacing: Palette.spacing-unit * 5;
+            // Task 25b: the desktop's 26 dp between shelf groups.
+            spacing: Palette.spacing-unit * 6 + 2px;
 
             Text {
                 text: Explore.title-label;
@@ -280,10 +285,12 @@ export component MoodPage inherits Rectangle {
 
         body := VerticalLayout {
             padding-top: root.safe-top + Palette.spacing-unit * 4;
-            padding-left: Palette.spacing-unit * 4;
-            padding-right: Palette.spacing-unit * 4;
+            // Task 25b: the desktop page's ~20 dp side inset.
+            padding-left: Palette.spacing-unit * 5;
+            padding-right: Palette.spacing-unit * 5;
             padding-bottom: Palette.spacing-unit * 10;
-            spacing: Palette.spacing-unit * 5;
+            // Task 25b: the desktop's 26 dp between shelf groups.
+            spacing: Palette.spacing-unit * 6 + 2px;
 
             Text {
                 text: Explore.mood-title;

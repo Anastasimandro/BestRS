@@ -95,14 +95,16 @@ component SectionHeader inherits VerticalLayout {
     in property <string> text;
     padding-left: Palette.spacing-unit * 4;
     padding-right: Palette.spacing-unit * 4;
-    padding-top: Palette.spacing-unit * 5;
-    padding-bottom: Palette.spacing-unit * 1;
+    // Task 25b: the desktop settings section heading is 17 bold and primary
+    // (`section_heading`: theme::bold(17.0)), with 30 above and 10 below.
+    padding-top: Palette.spacing-unit * 7;
+    padding-bottom: Palette.spacing-unit * 2;
 
     Text {
         text: root.text;
-        color: Palette.text-secondary;
-        font-size: Typography.footnote;
-        font-weight: 600;
+        color: Palette.text-primary;
+        font-size: Typography.body;
+        font-weight: Typography.large-title-weight;
     }
 }
 
@@ -161,8 +163,9 @@ component ToggleRow inherits Rectangle {
             Text {
                 text: setting.title;
                 color: Palette.text-primary;
-                font-size: Typography.body;
-                font-weight: Typography.body-weight;
+                // Task 25b: the desktop setting row title is semibold 14.5.
+                font-size: Typography.row-title;
+                font-weight: Typography.row-title-weight;
                 wrap: word-wrap;
             }
 
@@ -216,8 +219,9 @@ component ValueRow inherits Rectangle {
             Text {
                 text: root.title;
                 color: Palette.text-primary;
-                font-size: Typography.body;
-                font-weight: Typography.body-weight;
+                // Task 25b: the desktop setting row title is semibold 14.5.
+                font-size: Typography.row-title;
+                font-weight: Typography.row-title-weight;
                 wrap: word-wrap;
             }
 
@@ -267,8 +271,9 @@ component ThemeRow inherits Rectangle {
         Text {
             text: root.title;
             color: root.selected ? Palette.accent : Palette.text-primary;
-            font-size: Typography.body;
-            font-weight: root.selected ? 600 : Typography.body-weight;
+            // Task 25b: the desktop's list rows are semibold 14.5.
+            font-size: Typography.row-title;
+            font-weight: root.selected ? 800 : Typography.row-title-weight;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;

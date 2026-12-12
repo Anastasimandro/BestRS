@@ -106,16 +106,19 @@ export global Library {
 }
 
 // One artwork card of the grid: a square cover, the title and the subtitle under it. The
-// fixed size (152 dp) keeps the ListView delegate a constant height, which is what a
-// virtualised list needs; two of them fit the 360 dp minimum width (10 §9).
+// fixed size keeps the ListView delegate a constant height, which is what a virtualised
+// list needs. Task 25b: the desktop's CARD is 180 wide and 238 high; two fit the 444 dp
+// reference width, and still fit the 360 dp minimum at 160 (10 §9).
 component LibCard inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
     in property <image> artwork;
     callback clicked();
 
-    width: 152px;
-    height: 194px;
+    // 180 at the 444 dp reference, shrinking to fit two cards down to the 360 dp minimum
+    // (10 §9) instead of clipping the second one.
+    width: min(180px, (parent.width - Palette.spacing-unit * 5) / 2);
+    height: self.width + 58px;
     accessible-role: button;
     accessible-label: root.title;
     accessible-description: root.subtitle;
@@ -123,8 +126,8 @@ component LibCard inherits Rectangle {
     Rectangle {
         x: 0;
         y: 0;
-        width: 152px;
-        height: 152px;
+        width: root.width;
+        height: root.width;
         border-radius: Palette.radius-m;
         background: Palette.control-fill;
 
@@ -150,24 +153,24 @@ component LibCard inherits Rectangle {
 
     Text {
         x: 0;
-        y: 160px;
-        width: 152px;
+        y: root.width + 10px;
+        width: root.width;
         text: root.title;
         color: Palette.text-primary;
-        font-size: Typography.subhead;
-        font-weight: 600;
+        font-size: Typography.card-title;
+        font-weight: Typography.card-title-weight;
         overflow: elide;
         wrap: no-wrap;
     }
 
     Text {
         x: 0;
-        y: 180px;
-        width: 152px;
+        y: root.width + 28px;
+        width: root.width;
         text: root.subtitle;
         color: Palette.text-secondary;
-        font-size: Typography.caption;
-        font-weight: Typography.caption-weight;
+        font-size: Typography.footnote;
+        font-weight: Typography.footnote-weight;
         overflow: elide;
         wrap: no-wrap;
     }
@@ -268,8 +271,9 @@ export component LibraryPage inherits Rectangle {
 
     VerticalLayout {
         padding-top: root.safe-top + Palette.spacing-unit * 4;
-        padding-left: Palette.spacing-unit * 4;
-        padding-right: Palette.spacing-unit * 4;
+        // Task 25b: the desktop page's ~20 dp side inset.
+        padding-left: Palette.spacing-unit * 5;
+        padding-right: Palette.spacing-unit * 5;
         padding-bottom: Palette.spacing-unit * 2;
         spacing: Palette.spacing-unit * 2;
 
@@ -307,7 +311,8 @@ export component LibraryPage inherits Rectangle {
 
             tabs-row := HorizontalLayout {
                 height: 48px;
-                spacing: Palette.spacing-unit * 2;
+                // Task 25b: the desktop Library chip row's 10 px gap.
+                spacing: Palette.spacing-unit * 2 + 2px;
                 for label[i] in Library.tabs: Chip {
                     label: label;
                     selected: i == Library.selected-tab;
@@ -475,11 +480,13 @@ export component LibraryPage inherits Rectangle {
                         for grid-row[i] in Library.grid-rows: Rectangle {
                             // A ListView delegate is not stretched to the list width by itself.
                             width: parent.width;
-                            height: 204px;
+                            // Task 25b: the desktop grid's 180 px cards with a 22 px row gap.
+                            height: 260px;
 
                             HorizontalLayout {
-                                alignment: center;
-                                spacing: 10px;
+                                alignment: start;
+                                // Task 25b: the desktop grid's 20 px column gap.
+                                spacing: Palette.spacing-unit * 5;
 
                                 LibCard {
                                     title: grid-row.left-title;
@@ -502,7 +509,7 @@ export component LibraryPage inherits Rectangle {
                                 // An odd list's last row keeps its single card in the left
                                 // column instead of centring it.
                                 if !grid-row.has-right: Rectangle {
-                                    width: 152px;
+                                    width: (parent.width - Palette.spacing-unit * 5) / 2;
                                     height: 1px;
                                 }
                             }

@@ -401,7 +401,8 @@ export component NowPlaying inherits Rectangle {
                 height: self.width;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                border-radius: Palette.radius-l;
+                // Task 25b: the desktop cover radius (`cover.radius` 20).
+                border-radius: 20px;
                 background: Palette.control-fill;
                 Image {
                     width: 100%; height: 100%;
@@ -412,12 +413,14 @@ export component NowPlaying inherits Rectangle {
             }
         }
 
+        // Task 25b: the desktop's Now Playing title is 25 px bold and left-aligned
+    // (`now_playing.title_px` 25, `title_align: "left"`), with a 0.75-alpha byline.
         Text {
             text: Player.title;
             color: Palette.text-primary;
-            font-size: Typography.title;
-            font-weight: Typography.title-weight;
-            horizontal-alignment: center;
+            font-size: Typography.np-title;
+            font-weight: Typography.np-title-weight;
+            horizontal-alignment: left;
             overflow: elide;
             wrap: no-wrap;
         }
@@ -426,7 +429,7 @@ export component NowPlaying inherits Rectangle {
             color: Palette.text-secondary;
             font-size: Typography.subhead;
             font-weight: Typography.subhead-weight;
-            horizontal-alignment: center;
+            horizontal-alignment: left;
             overflow: elide;
             wrap: no-wrap;
         }
@@ -468,9 +471,11 @@ export component NowPlaying inherits Rectangle {
                 clicked => { Player.previous(); }
             }
             Rectangle {
+                // Task 25b: the desktop's main play control is the text colour on the
+                // page (`accent_primary: false`), not the red accent.
                 width: 72px; height: 72px;
                 border-radius: 36px;
-                background: big-play.pressed ? Palette.accent-pressed : Palette.accent;
+                background: big-play.pressed ? Palette.text-secondary : Palette.text-primary;
                 accessible-role: button;
                 accessible-label: Player.playing ? Player.pause-label : Player.play-label;
                 Glyph {

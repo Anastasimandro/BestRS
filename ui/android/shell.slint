@@ -274,6 +274,7 @@ export component Shell inherits FocusScope {
         // where a page's scrolling list draws under it — a slot inside this layout did
         // receive drawing on top but lost the hit-test to the list underneath on device.
         if Player.has-queue: Rectangle {
+            // Task 25b: 8 dp above the tab bar + the 60 dp floating pill.
             height: 68px;
             accessible-role: none;
         }
@@ -294,10 +295,12 @@ export component Shell inherits FocusScope {
     // and the tab bar so it is the topmost hit target wherever it is drawn (see the 68 dp
     // spacer above). It sits in that band, 8 dp above the tab bar (56 + safe-bottom).
     if Player.has-queue: MiniPlayer {
-        x: root.safe-left + Palette.spacing-unit * 3;
-        width: parent.width - root.safe-left - root.safe-right - 2 * Palette.spacing-unit * 3;
-        height: 56px;
-        y: root.height - root.safe-bottom - 120px;
+        // Task 25b: the desktop bar's 14 dp side margin, 60 dp height and pill radius;
+        // the pill sits 8 dp above the 56 dp tab bar.
+        x: root.safe-left + Palette.spacing-unit * 3 + 2px;
+        width: parent.width - root.safe-left - root.safe-right - 2 * (Palette.spacing-unit * 3 + 2px);
+        height: 60px;
+        y: root.height - root.safe-bottom - 124px;
         state: ComponentState.normal;
         artwork: Player.artwork;
         title: Player.title;

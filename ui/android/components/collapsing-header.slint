@@ -33,8 +33,12 @@ export component CollapsingHeader inherits Rectangle {
 
     // In pixels first, so the interpolation is plain float arithmetic and cannot
     // disagree with fontScale: the title is a text role, the artwork is not.
+    // Task 25b: the desktop header title is 40 px (`header_title_px`); the artwork stays
+    // at 120 dp as a mobile adaptation (the desktop's 232 dp leaves no room for the three
+    // actions at 444 dp), recorded as an intentional deviation. Artwork is not a text
+    // role, `header-title` is.
     property <float> artwork-px: (1.0 - root.collapse) * 120.0 + root.collapse * 64.0;
-    property <float> title-px: (1.0 - root.collapse) * (Typography.large-title / 1px) + root.collapse * (Typography.title / 1px);
+    property <float> title-px: (1.0 - root.collapse) * (Typography.header-title / 1px) + root.collapse * (Typography.title / 1px);
 
     if root.state == ComponentState.error: Rectangle {
         x: 0;

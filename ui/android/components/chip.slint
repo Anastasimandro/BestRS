@@ -20,14 +20,17 @@ export component Chip inherits Rectangle {
     height: 48px;
     opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
 
+    // Task 25b: the desktop chip's `height` 34 and its `Pill` style — the selected chip
+    // is the text colour (white on the dark Refine page), not the accent. The 48 dp
+    // target stays around it (07 §10), only the visible pill is 34.
     pill := Rectangle {
         x: 0;
-        y: 6px;
+        y: 7px;
         width: parent.width;
-        height: 36px;
-        border-radius: 18px;
+        height: 34px;
+        border-radius: 17px;
         background: root.selected
-            ? (touch.pressed ? Palette.accent-pressed : Palette.accent)
+            ? (touch.pressed ? Palette.text-secondary : Palette.text-primary)
             : (root.state == ComponentState.pressed || touch.pressed ? Palette.control-fill : Palette.surface);
         border-width: root.state == ComponentState.error ? 2px : 0px;
         border-color: Palette.accent;
@@ -35,16 +38,16 @@ export component Chip inherits Rectangle {
     }
 
     content := HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: 14px;
+        padding-right: 14px;
         spacing: 6px;
         alignment: center;
 
         Text {
             text: root.label;
             color: root.selected ? Palette.background : Palette.text-primary;
-            font-size: Typography.subhead;
-            font-weight: 600;
+            font-size: Typography.chip-label;
+            font-weight: Typography.chip-label-weight;
             vertical-alignment: center;
             overflow: elide;
             wrap: no-wrap;

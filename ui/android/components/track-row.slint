@@ -20,7 +20,9 @@ export component TrackRow inherits Rectangle {
     callback clicked();
     callback menu-clicked();
 
-    height: 64px;
+    // Task 25b: the desktop's `RowLook::default` (`preset.rs`): 56 high. Still above the
+    // 48 dp floor, so the touch target rule (07 §10) holds.
+    height: 56px;
     accessible-role: button;
     accessible-label: root.title;
     accessible-description: root.artist;
@@ -56,19 +58,21 @@ export component TrackRow inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 8px;
+        // Task 25b: the desktop row's `pad` 10, `thumb_px` 40, and the 14 gap after the
+        // cover (`widgets.rs` track_row). The touch target stays the whole 56 dp row.
+        padding-left: 10px;
         padding-right: 4px;
-        spacing: 12px;
+        spacing: 14px;
 
         Rectangle {
-            width: 48px;
-            height: 48px;
-            border-radius: Palette.radius-m;
+            width: 40px;
+            height: 40px;
+            border-radius: Palette.radius-s;
             background: Palette.control-fill;
 
             Image {
-                width: 48px;
-                height: 48px;
+                width: 40px;
+                height: 40px;
                 source: root.artwork;
                 image-fit: cover;
                 accessible-role: none;
@@ -83,8 +87,9 @@ export component TrackRow inherits Rectangle {
             Text {
                 text: root.title;
                 color: Palette.text-primary;
-                font-size: Typography.body;
-                font-weight: Typography.body-weight;
+                // Task 25b: the desktop draws the row title semibold at 14.5, not body 17.
+                font-size: Typography.row-title;
+                font-weight: Typography.row-title-weight;
                 overflow: elide;
                 wrap: no-wrap;
             }

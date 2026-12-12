@@ -15,8 +15,10 @@ component ShelfCard inherits Rectangle {
     in property <bool> marked: false;
     callback clicked();
 
-    width: 142px;
-    height: 170px;
+    // Task 25b: the desktop's `CARD` (`pages.rs`) is 180 wide and `card()` makes it
+    // width + 58 high, so the cover is 180 and the two text lines take 58.
+    width: 180px;
+    height: 238px;
     accessible-role: button;
     accessible-label: root.item.title;
     accessible-description: root.item.subtitle;
@@ -24,8 +26,8 @@ component ShelfCard inherits Rectangle {
     Rectangle {
         x: 0;
         y: 0;
-        width: 132px;
-        height: 132px;
+        width: 180px;
+        height: 180px;
         border-radius: Palette.radius-m;
         background: Palette.control-fill;
 
@@ -51,24 +53,24 @@ component ShelfCard inherits Rectangle {
 
     Text {
         x: 0;
-        y: 140px;
-        width: 132px;
+        y: 190px;
+        width: 180px;
         text: root.item.title;
         color: Palette.text-primary;
-        font-size: Typography.subhead;
-        font-weight: 600;
+        font-size: Typography.card-title;
+        font-weight: Typography.card-title-weight;
         overflow: elide;
         wrap: no-wrap;
     }
 
     Text {
         x: 0;
-        y: 158px;
-        width: 132px;
+        y: 208px;
+        width: 180px;
         text: root.item.subtitle;
         color: Palette.text-secondary;
-        font-size: Typography.caption;
-        font-weight: Typography.caption-weight;
+        font-size: Typography.footnote;
+        font-weight: Typography.footnote-weight;
         overflow: elide;
         wrap: no-wrap;
     }
@@ -82,25 +84,25 @@ component ShelfCard inherits Rectangle {
 
 component ShelfCardSkeleton inherits Rectangle {
     in property <float> dim: 1.0;
-    width: 142px;
-    height: 170px;
+    width: 180px;
+    height: 238px;
     Rectangle {
         x: 0; y: 0;
-        width: 132px; height: 132px;
+        width: 180px; height: 180px;
         border-radius: Palette.radius-m;
         background: Palette.control-fill;
         opacity: root.dim;
     }
     Rectangle {
-        x: 0; y: 142px;
-        width: 104px; height: 12px;
+        x: 0; y: 190px;
+        width: 142px; height: 12px;
         border-radius: 4px;
         background: Palette.control-fill;
         opacity: root.dim;
     }
     Rectangle {
-        x: 0; y: 160px;
-        width: 72px; height: 10px;
+        x: 0; y: 208px;
+        width: 98px; height: 10px;
         border-radius: 4px;
         background: Palette.control-fill;
         opacity: root.dim;
@@ -119,7 +121,9 @@ export component Shelf inherits Rectangle {
     callback see-all();
     callback item-clicked(int);
 
-    height: 226px;
+    // Task 25b: the desktop's shelf header (26 top + 24 heading + 12 bottom) over the
+    // 238 dp cards. Keep the 48 dp header target for touch and carry the extra as air.
+    height: 298px;
     opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
     accessible-role: groupbox;
     accessible-label: root.title;
@@ -134,7 +138,8 @@ export component Shelf inherits Rectangle {
     }
 
     VerticalLayout {
-        spacing: 8px;
+        // Task 25b: the desktop's 12 dp between a shelf title and its cards.
+        spacing: 12px;
 
         HorizontalLayout {
             height: 48px;
@@ -161,7 +166,7 @@ export component Shelf inherits Rectangle {
         }
 
         if root.state == ComponentState.loading: HorizontalLayout {
-            spacing: 10px;
+            spacing: 18px;
             for i in 3: ShelfCardSkeleton {
                 dim: root.pulse ? 0.45 : 1.0;
             }
@@ -177,15 +182,16 @@ export component Shelf inherits Rectangle {
 
         if root.state != ComponentState.loading && root.state != ComponentState.error: Flickable {
             width: parent.width;
-            height: 170px;
+            height: 238px;
             interactive: true;
             content-width: cards.width;
             content-height: self.height;
 
             cards := HorizontalLayout {
                 width: cards.preferred-width;
-                height: 170px;
-                spacing: 10px;
+                height: 238px;
+                // Task 25b: the desktop's `item_spacing.x = 18.0` between cards.
+                spacing: 18px;
                 for item[i] in root.items: ShelfCard {
                     item: item;
                     marked: root.state == ComponentState.pressed && i == 0;
