@@ -57,7 +57,9 @@ component ShelfCard inherits Rectangle {
         x: 0;
         y: 190px;
         width: 180px;
-        spacing: 2px;
+        // Task 25b: the desktop puts the subtitle 4 px under the title (`card()`:
+        // title at +10, subtitle at +14 + title height).
+        spacing: 4px;
 
         Text {
             text: root.item.title;

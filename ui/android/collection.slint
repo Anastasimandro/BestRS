@@ -139,9 +139,9 @@ export component CollectionPage inherits Rectangle {
         x: 0;
         y: 0;
         padding-top: root.safe-top + Palette.spacing-unit * 2;
-        // Task 25b: the desktop page's ~20 dp side inset.
-        padding-left: Palette.spacing-unit * 5;
-        padding-right: Palette.spacing-unit * 5;
+        // Task 25b: the live desktop's page gutter is 22 dp (`pages.rs` / measured).
+        padding-left: 22px;
+        padding-right: 22px;
         spacing: Palette.spacing-unit * 2;
 
         CollapsingHeader {

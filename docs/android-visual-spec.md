@@ -12,7 +12,7 @@ inside a page aims to read like the desktop.
 
 | Element | Desktop source | Value |
 |---|---|---|
-| Page side inset | `pages.rs` (`available_width - 20`), `mod.rs` left panel margin | 20 |
+| Page side inset | live desktop measurement / `pages.rs` | 22 (20 in the page's own max-width rule) |
 | Page top inset before content | `pages.rs` | 18 |
 | Page bottom air | `pages.rs` | 40 |
 | Page title | `page_title` | 34 bold |
@@ -42,7 +42,7 @@ inside a page aims to read like the desktop.
 | 34 page title | `Typography.large-title` 34 / 800 |
 | 24 section header | `Typography.section-header` 24 / 800 |
 | 14.5 card title | `Typography.card-title` 14.5 / 600 |
-| 14.5 row title | `Typography.row-title` 15 / 600 |
+| 14.5 row title | `Typography.row-title` 14.5 / 600 |
 | 13.5 chip | `Typography.chip-label` 13.5 / 600 |
 | 15 bold bar title | `Typography.bar-title` 15 / 800 |
 | 25 Now Playing title | `Typography.np-title` 25 / 800 |

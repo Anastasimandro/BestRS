@@ -160,9 +160,9 @@ export component ExplorePage inherits Rectangle {
 
         body := VerticalLayout {
             padding-top: root.safe-top + Palette.spacing-unit * 4;
-            // Task 25b: the desktop page's ~20 dp side inset.
-            padding-left: Palette.spacing-unit * 5;
-            padding-right: Palette.spacing-unit * 5;
+            // Task 25b: the live desktop's page gutter is 22 dp (`pages.rs` / measured).
+            padding-left: 22px;
+            padding-right: 22px;
             padding-bottom: Palette.spacing-unit * 10;
             // Task 25b: the desktop's 26 dp between shelf groups.
             spacing: Palette.spacing-unit * 6 + 2px;
@@ -288,9 +288,9 @@ export component MoodPage inherits Rectangle {
 
         body := VerticalLayout {
             padding-top: root.safe-top + Palette.spacing-unit * 4;
-            // Task 25b: the desktop page's ~20 dp side inset.
-            padding-left: Palette.spacing-unit * 5;
-            padding-right: Palette.spacing-unit * 5;
+            // Task 25b: the live desktop's page gutter is 22 dp (`pages.rs` / measured).
+            padding-left: 22px;
+            padding-right: 22px;
             padding-bottom: Palette.spacing-unit * 10;
             // Task 25b: the desktop's 26 dp between shelf groups.
             spacing: Palette.spacing-unit * 6 + 2px;

@@ -317,9 +317,9 @@ export component SearchPage inherits Rectangle {
         width: parent.width;
         height: parent.height;
         padding-top: root.safe-top + Palette.spacing-unit * 4;
-        // Task 25b: the desktop page's ~20 dp side inset.
-        padding-left: Palette.spacing-unit * 5;
-        padding-right: Palette.spacing-unit * 5;
+        // Task 25b: the live desktop's page gutter is 22 dp (`pages.rs` / measured).
+        padding-left: 22px;
+        padding-right: 22px;
         padding-bottom: Palette.spacing-unit * 2;
         spacing: Palette.spacing-unit * 3;
 

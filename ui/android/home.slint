@@ -129,9 +129,9 @@ export component HomePage inherits Rectangle {
         body := VerticalLayout {
             width: parent.width;
             padding-top: root.safe-top + Palette.spacing-unit * 4;
-            // Task 25b: the desktop page's ~20 dp side inset (`pages.rs`).
-            padding-left: Palette.spacing-unit * 5;
-            padding-right: Palette.spacing-unit * 5;
+            // Task 25b: the live desktop's page gutter is 22 dp (`pages.rs` / measured).
+            padding-left: 22px;
+            padding-right: 22px;
             padding-bottom: Palette.spacing-unit * 10;
             // Task 25b: the desktop's 26 dp between shelf groups (`shelf_header`).
             spacing: Palette.spacing-unit * 6 + 2px;
@@ -154,7 +154,8 @@ export component HomePage inherits Rectangle {
 
                 chip-row := HorizontalLayout {
                     height: 48px;
-                    spacing: Palette.spacing-unit * 2;
+                    // Task 25b: the desktop's chip row gap (`chip_look`: 10).
+                    spacing: Palette.spacing-unit * 2 + 2px;
                     for chip[i] in Home.chips: Chip {
                         label: chip;
                         selected: i == Home.selected-chip;
