@@ -360,13 +360,31 @@ fn android_main(app: slint::android::AndroidApp) {
     // is handed to `frame_rate` when android-activity creates it and forgotten when it is
     // torn down (07 §4: Android gives an app 60 Hz until it asks). The panel's own rate is
     // read once here, before the loop, on the main thread (02 §4: never per frame).
+    // The frame timer can stop firing when the Activity is stopped and resumed (a WebView
+    // sign-in, the file picker): the Slint event loop keeps running — touches are still
+    // processed — but the `slint::Timer` no longer wakes it, so the bridge stops draining
+    // `Resp` and the open page freezes on its last frame. Found on `garnet` (2026-12-12):
+    // after a live sign-in Settings stayed "Not signed in" until a relaunch, while the
+    // backend was signed in. The timer is re-armed whenever the window is (re)created.
+    let resume_timer: std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<slint::Timer>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let resume_timer_for_listener = resume_timer.clone();
     let app_for_rate = app.clone();
     let rate_listener = move |event: &slint::android::android_activity::PollEvent| {
         use slint::android::android_activity::{MainEvent, PollEvent};
+        let rearm = || {
+            if let Some(timer) = resume_timer_for_listener.borrow().as_ref() {
+                timer.restart();
+                log::info!("lifecycle: the UI frame timer was re-armed after a resume");
+            }
+        };
         match event {
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
                 ytm_rs::android::frame_rate::set_window(app_for_rate.native_window());
+                rearm();
             }
+            // `Resume`/`InitWindow` both arrive on the way back from another Activity.
+            PollEvent::Main(MainEvent::Resume { .. }) => rearm(),
             PollEvent::Main(MainEvent::TerminateWindow { .. }) => ytm_rs::android::frame_rate::clear_window(),
             _ => {}
         }
@@ -1557,11 +1575,18 @@ fn android_main(app: slint::android::AndroidApp) {
         let now_state = now_open.clone();
         let queue_state = queue_open.clone();
         let timer = Rc::new(slint::Timer::default());
+        // Hand the frame timer to the lifecycle listener so a resume can re-arm it (see the
+        // `resume_timer` comment next to `rate_listener`).
+        *resume_timer.borrow_mut() = Some(timer.clone());
         // Task 21: the lyrics screen publishes its clock every tick, but rebuilds its
         // line model only when the source changes; this remembers the last generation.
         // While it is open and the song is playing the tick runs at ~125 Hz so the
         // karaoke sweep flows instead of stepping at the UI's idle 30 Hz.
         let mut lyrics_generation = u64::MAX;
+        // Diagnostic (debug only): a heartbeat so a device run can tell whether the frame
+        // timer is still firing after a resume.
+        #[cfg(debug_assertions)]
+        let mut tick_count: u64 = 0;
         let ticker = timer.clone();
         // Artwork arrives in bursts (six downloads at a time). Republishing the Home
         // model per picture would replace the shelves under the finger, so a burst is
@@ -1574,6 +1599,13 @@ fn android_main(app: slint::android::AndroidApp) {
         let mut media_publisher = ytm_rs::android::media::Publisher::new();
         let media_started = std::time::Instant::now();
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
+            #[cfg(debug_assertions)]
+            {
+                tick_count += 1;
+                if tick_count % 150 == 0 {
+                    log::info!("ui: tick {tick_count} (the frame timer is running)");
+                }
+            }
             let drained = controller.drain();
             // The search box's debounce is a deadline in the controller, not a second
             // timer: this same tick sends its `Req::Suggest` once the pause has passed.
