@@ -1742,11 +1742,15 @@ fn apply_theme(window: &MainWindow, preset: &ytm_rs::android::theme::Preset, dar
     palette.set_background(argb(tokens.background));
     palette.set_surface(argb(tokens.surface));
     palette.set_surface_elevated(argb(tokens.surface_elevated));
+    palette.set_bar(argb(tokens.bar));
     palette.set_text_primary(argb(tokens.text_primary));
     palette.set_text_secondary(argb(tokens.text_secondary));
     palette.set_text_tertiary(argb(tokens.text_tertiary));
     palette.set_separator(argb(tokens.separator));
     palette.set_control_fill(argb(tokens.control_fill));
+    // Refine's `app.all_bold`: every type role uses the bold cut. The other presets keep
+    // the design document's weights.
+    window.global::<Typography>().set_all_bold(preset.all_bold);
     // 07 §7.3's invalidate_themed_caches: a subtree drawn into an offscreen buffer
     // binds its cache-rendering-hint to Palette.theme-generation, so bumping it drops
     // every stale bitmap on the next frame.

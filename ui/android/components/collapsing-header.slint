@@ -69,8 +69,12 @@ export component CollapsingHeader inherits Rectangle {
         Rectangle {
             width: root.artwork-px * 1px;
             height: root.artwork-px * 1px;
-            border-radius: Palette.radius-l;
+            // Task 25b: Refine's cover radius 20 and soft shadow.
+            border-radius: 20px;
             background: Palette.control-fill;
+            drop-shadow-blur: 30px;
+            drop-shadow-offset-y: 12px;
+            drop-shadow-color: Palette.background.with-alpha(0.45);
             cross-axis-self-alignment: center;
 
             Image {

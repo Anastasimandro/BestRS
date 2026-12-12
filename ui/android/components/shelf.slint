@@ -30,6 +30,11 @@ component ShelfCard inherits Rectangle {
         height: 180px;
         border-radius: Palette.radius-m;
         background: Palette.control-fill;
+        // Refine's `card_look`: a soft shadow under the art and a 1 dp white outline
+        // (`image_outline` 0.15) over it.
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Palette.background.with-alpha(0.35);
 
         Image {
             width: parent.width;
@@ -37,6 +42,15 @@ component ShelfCard inherits Rectangle {
             source: root.item.artwork;
             image-fit: cover;
             accessible-role: none;
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: Palette.radius-m;
+            border-width: 1px;
+            border-color: Palette.text-primary.with-alpha(0.15);
+            background: Palette.control-fill.with-alpha(0.0);
         }
 
         Rectangle {

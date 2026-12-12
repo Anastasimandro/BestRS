@@ -119,9 +119,10 @@ component SearchField inherits Rectangle {
         width: 100%;
         height: 44px;
         border-radius: 22px;
-        background: Palette.surface;
-        border-width: 1px;
-        border-color: Palette.separator;
+        // Refine's search glass: `search_alpha` 0, no border, a translucent fill that
+        // blurs the page behind it.
+        background: Palette.control-fill;
+        backdrop-blur: 20px;
     }
 
     HorizontalLayout {
@@ -164,6 +165,7 @@ component SearchField inherits Rectangle {
                 text <=> Search.query;
                 single-line: true;
                 font-size: Typography.body;
+                font-weight: Typography.body-weight;
                 color: Palette.text-primary;
                 vertical-alignment: center;
                 edited => {
@@ -302,7 +304,8 @@ component HitRow inherits Rectangle {
 
 export component SearchPage inherits Rectangle {
     in property <length> safe-top: 0px;
-    background: Palette.background;
+    // Task 25b: the Refine page backdrop shows through.
+    background: Palette.background.with-alpha(0.0);
     accessible-role: none;
 
     // A focus holder for when a query is submitted: moving focus here takes it off the

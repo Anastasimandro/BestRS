@@ -144,7 +144,8 @@ component MoodRow inherits Rectangle {
 
 export component ExplorePage inherits Rectangle {
     in property <length> safe-top: 0px;
-    background: Palette.background;
+    // Task 25b: the Refine page backdrop shows through.
+    background: Palette.background.with-alpha(0.0);
     accessible-role: none;
 
     // Everything that makes the page not empty: nothing loaded still shows the skeleton
@@ -276,7 +277,8 @@ export component ExplorePage inherits Rectangle {
 
 export component MoodPage inherits Rectangle {
     in property <length> safe-top: 0px;
-    background: Palette.background;
+    // Task 25b: the Refine page backdrop shows through.
+    background: Palette.background.with-alpha(0.0);
     accessible-role: none;
 
     property <bool> empty: Explore.mood-shelves.length == 0;

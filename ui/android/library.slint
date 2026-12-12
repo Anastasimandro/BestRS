@@ -133,6 +133,10 @@ component LibCard inherits Rectangle {
         height: root.card-width;
         border-radius: Palette.radius-m;
         background: Palette.control-fill;
+        // Task 25b: Refine's card shadow and 1 dp image outline.
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Palette.background.with-alpha(0.35);
 
         Image {
             width: parent.width;
@@ -140,6 +144,15 @@ component LibCard inherits Rectangle {
             source: root.artwork;
             image-fit: cover;
             accessible-role: none;
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: Palette.radius-m;
+            border-width: 1px;
+            border-color: Palette.text-primary.with-alpha(0.15);
+            background: Palette.control-fill.with-alpha(0.0);
         }
 
         Rectangle {
@@ -207,9 +220,9 @@ component FilterField inherits Rectangle {
         width: 100%;
         height: 38px;
         border-radius: 19px;
-        background: Palette.surface;
-        border-width: 1px;
-        border-color: Palette.separator;
+        // Task 25b: the same liquid glass as the search box.
+        background: Palette.control-fill;
+        backdrop-blur: 20px;
     }
 
     HorizontalLayout {
@@ -252,6 +265,7 @@ component FilterField inherits Rectangle {
                 text <=> Library.filter;
                 single-line: true;
                 font-size: Typography.body;
+                font-weight: Typography.body-weight;
                 color: Palette.text-primary;
                 vertical-alignment: center;
                 edited => {
@@ -277,7 +291,8 @@ export component LibraryPage inherits Rectangle {
     // login (task 23). Release never sets the flag and never lays the probe out.
     in property <bool> debug-controls: false;
 
-    background: Palette.background;
+    // Task 25b: the Refine page backdrop shows through.
+    background: Palette.background.with-alpha(0.0);
     accessible-role: none;
 
     // The data states are exclusive: one of them, or the items.

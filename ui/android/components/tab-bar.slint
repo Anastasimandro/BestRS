@@ -71,7 +71,10 @@ export component TabBar inherits Rectangle {
     callback tab-clicked(int);
 
     height: 56px + root.safe-bottom;
-    background: Palette.background;
+    // Task 25b: the Refine liquid-glass chrome — a translucent bar over the blurred page,
+    // blurred again by the backdrop (Slint 1.19 `backdrop-blur`).
+    background: Palette.background.with-alpha(0.72);
+    backdrop-blur: 24px;
     opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
     accessible-role: tab-list;
 

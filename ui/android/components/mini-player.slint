@@ -17,6 +17,9 @@ export component MiniPlayer inherits Rectangle {
     in property <string> title;
     in property <string> artist;
     in property <bool> playing: false;
+    // Task 25b: the Refine bar's progress line, 0..1 (the desktop draws it at the
+    // bottom, `progress_at: "bottom"`, 3 dp white).
+    in property <float> progress: 0.0;
     in property <string> play-label;
     in property <string> pause-label;
     in property <string> next-label;
@@ -25,11 +28,18 @@ export component MiniPlayer inherits Rectangle {
     callback next();
 
     // Task 25b: the desktop's floating bar is `chrome.bar_height` 60 with `bar_radius` 50
-    // (a pill) and a 40 dp thumb; only the visible pill changes, the controls keep their
+    // (a pill), a 40 dp thumb, `bar_alpha` 0.85 and a dark shadow; the bar is liquid
+    // glass over the blurred page. Only the visible pill changes, the controls keep their
     // 48 dp targets.
     height: 60px;
     border-radius: 30px;
-    background: Palette.surface-elevated;
+    background: Palette.bar.with-alpha(0.85);
+    backdrop-blur: 25px;
+    border-width: 1px;
+    border-color: Palette.text-primary.with-alpha(0.08);
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: Palette.background.with-alpha(0.5);
     opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
     accessible-role: groupbox;
     accessible-label: root.title;
@@ -54,6 +64,24 @@ export component MiniPlayer inherits Rectangle {
         background: Palette.control-fill;
         opacity: open-touch.pressed || root.state == ComponentState.pressed ? 0.5 : 0.0;
         animate opacity { duration: 120ms; }
+    }
+
+    // Task 25b: the Refine bar's progress line at the bottom (`progress_px` 3).
+    Rectangle {
+        x: 14px;
+        y: parent.height - 3px;
+        width: parent.width - 28px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Palette.control-fill;
+    }
+    Rectangle {
+        x: 14px;
+        y: parent.height - 3px;
+        width: (parent.width - 28px) * root.progress;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Palette.text-primary;
     }
 
     if root.state == ComponentState.error: Rectangle {

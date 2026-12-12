@@ -104,7 +104,8 @@ export global Artist {
 
 export component CollectionPage inherits Rectangle {
     in property <length> safe-top: 0px;
-    background: Palette.background;
+    // Task 25b: the Refine page backdrop shows through.
+    background: Palette.background.with-alpha(0.0);
     accessible-role: none;
 
     property <bool> empty: Collection.rows.length == 0;
@@ -266,7 +267,8 @@ export component CollectionPage inherits Rectangle {
 
 export component ArtistPage inherits Rectangle {
     in property <length> safe-top: 0px;
-    background: Palette.background;
+    // Task 25b: the Refine page backdrop shows through.
+    background: Palette.background.with-alpha(0.0);
     accessible-role: none;
 
     property <bool> empty: Artist.rows.length == 0 && Artist.albums.length == 0

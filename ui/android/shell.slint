@@ -17,6 +17,41 @@ import { SettingsPage } from "settings.slint";
 // gallery exercises, so the shell's debug slot is the real surface playback will drive
 // (tasks 18-20) instead of a second placeholder.
 
+// Task 25b: the Refine page backdrop. The desktop paints the current cover, blurred and
+// scaled, on every page, with a scrim so text stays legible. Slint 1.19 has no shader to
+// blur an arbitrary image, so the blur is the precomputed 64×64 one the image pipeline
+// already hands over for Now Playing (D6); the scrim is a token gradient.
+component RefineBackdrop inherits Rectangle {
+    background: Palette.background;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Player.background;
+        image-fit: cover;
+    }
+    // Refine's `scrim_across`: a horizontal scrim over the cover (its
+    // `scrim_gradient` 0.15 -> 0.45), so the page reads as one dark sheet rather than a
+    // centred picture.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(90deg,
+            Palette.background.with-alpha(0.45) 0%,
+            Palette.background.with-alpha(0.15) 50%,
+            Palette.background.with-alpha(0.45) 100%);
+    }
+    // A second, vertical dim (`page_dim` 0.55) so the title and rows keep contrast and
+    // the tab bar and mini player have something quiet to sit on.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(180deg,
+            Palette.background.with-alpha(0.25) 0%,
+            Palette.background.with-alpha(0.55) 42%,
+            Palette.background.with-alpha(0.88) 100%);
+    }
+}
+
 // The app's structure (task 09): a tab's content, the mini player's slot above the tab
 // bar, and the Back gesture over the whole thing. The root is a FocusScope so the
 // window's Back reaches the navigation controller first (see key-pressed).
@@ -146,6 +181,15 @@ export component Shell inherits FocusScope {
             return reject;
         }
         return reject;
+    }
+
+    // Behind everything: the Refine artwork backdrop (task 25b). Pages are transparent,
+    // so this is the page colour of the whole shell.
+    RefineBackdrop {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
     }
 
     VerticalLayout {
@@ -306,6 +350,7 @@ export component Shell inherits FocusScope {
         title: Player.title;
         artist: Player.artist;
         playing: Player.playing;
+        progress: Player.seek;
         play-label: Player.play-label;
         pause-label: Player.pause-label;
         next-label: Player.next-label;

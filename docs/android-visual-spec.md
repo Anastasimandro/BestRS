@@ -54,6 +54,26 @@ inside a page aims to read like the desktop.
 | bare icon | `IconButton` transparent at rest, halo on press |
 | 60 floating bar | `MiniPlayer` 60, radius 30, 40 thumb |
 
+## Refine identity (task 25b-ii)
+
+- **Default preset** is now `apple-music-v3`: `DEFAULT_ID` in `src/android/theme.rs` and
+  its own file colours (`#000000`, `#0a0a0a`, `#1e1e1e`) through the WCAG-safe
+  derivation. `chrome.bar_color` is read into the new `Palette.bar` token.
+- **All bold:** the preset's `app.all_bold` is read and written into
+  `Typography.all-bold`; every interface role takes the ExtraBold cut (the bundled Inter
+  has no 700), while Lyrics keeps the karaoke weights task 21 fixed.
+- **Page backdrop:** the shell draws the current track's precomputed 64×64 blur behind
+  every transparent page, then the preset's two scrims — horizontal
+  `scrim_gradient` 0.45/0.15/0.45 and a vertical `page_dim` 0.25/0.55/0.88.
+- **Liquid glass (Slint 1.19 `backdrop-blur`):** the floating bar is `Palette.bar` at
+  85 % + 25 dp blur, a 1 dp white 8 % border and the preset's `bar_shadow`; the tab bar
+  is the page colour at 72 % + 24 dp blur; the search and filter pills are 10 % fill +
+  20 dp blur; the queue sheet is 92 % + 30 dp blur.
+- **Cards and covers:** 1 dp white 15 % image outline (`card_look.image_outline`), an
+  18 dp soft shadow under cards, and radius 20 + a 40 dp shadow on the Now Playing and
+  collection covers (`cover.radius`, `cover.shadow_blur`).
+- **Player bar:** the 3 dp `progress_at: bottom` line is drawn from `Player.seek`.
+
 ## Intentional mobile deviations
 
 1. **Bottom tab bar instead of the desktop sidebar.** The four roots are thumb-reachable;

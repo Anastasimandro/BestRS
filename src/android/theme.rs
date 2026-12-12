@@ -17,8 +17,11 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-/// The theme the app starts on (07 §2.2, D13): Apple Music, light or dark.
-pub const DEFAULT_ID: &str = "apple-music";
+/// The theme the app starts on (D13): Apple Music Refine (`apple-music-v3`), light or
+/// dark. Task 08 wrote the design-document Apple Music as the default and left the Refine
+/// switch as a follow-up; task 25b needs the preset the desktop Refine identity is built
+/// on, so the follow-up lands here.
+pub const DEFAULT_ID: &str = "apple-music-v3";
 
 /// One colour, straight from a preset file or derived from one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,6 +64,9 @@ pub struct Tokens {
     pub background: Rgba,
     pub surface: Rgba,
     pub surface_elevated: Rgba,
+    /// The floating player bar (`chrome.bar_color`): #1e1e1e in Refine, lighter than the
+    /// menus. Its own token because the bar is the one surface that is never a menu.
+    pub bar: Rgba,
     pub text_primary: Rgba,
     pub text_secondary: Rgba,
     pub text_tertiary: Rgba,
@@ -94,6 +100,7 @@ const APPLE_DARK: Tokens = Tokens {
     background: BLACK,
     surface: Rgba::new(0x1C, 0x1C, 0x1E),
     surface_elevated: Rgba::new(0x2C, 0x2C, 0x2E),
+    bar: Rgba::new(0x1C, 0x1C, 0x1E),
     text_primary: WHITE,
     text_secondary: Rgba::new(0x8E, 0x8E, 0x93),
     text_tertiary: Rgba::new(0x63, 0x63, 0x66),
@@ -107,6 +114,7 @@ const APPLE_LIGHT: Tokens = Tokens {
     background: WHITE,
     surface: Rgba::new(0xF2, 0xF2, 0xF7),
     surface_elevated: WHITE,
+    bar: WHITE,
     text_primary: BLACK,
     text_secondary: Rgba::new(0x6C, 0x6C, 0x70),
     text_tertiary: Rgba::new(0x8E, 0x8E, 0x93),
@@ -121,6 +129,10 @@ pub struct Preset {
     pub name: String,
     pub dark: Tokens,
     pub light: Tokens,
+    /// The desktop's `app.all_bold`: Refine sets every role bold (700/800). Rust writes
+    /// it into the `Typography` global; a preset that does not name it keeps the design
+    /// document's weights.
+    pub all_bold: bool,
 }
 
 impl Preset {
@@ -186,14 +198,14 @@ pub fn presets() -> &'static [Preset] {
     })
 }
 
-/// The preset with this id, or Apple Music when it is unknown: a saved theme that this
-/// build no longer carries must not leave the app without one.
+/// The preset with this id, or the default Refine when it is unknown: a saved theme that
+/// this build no longer carries must not leave the app without one.
 pub fn preset_or_default(id: &str) -> &'static Preset {
     presets()
         .iter()
         .find(|p| p.id == id)
         .or_else(|| presets().iter().find(|p| p.id == DEFAULT_ID))
-        .unwrap_or_else(|| unreachable!("the Apple Music preset is always embedded"))
+        .unwrap_or_else(|| unreachable!("the default Refine preset is always embedded"))
 }
 
 /// The theme switcher's strings, in `share-log-label`'s style: the button's label, the
@@ -225,6 +237,15 @@ struct Doc {
     background: Background,
     #[serde(default)]
     app: App,
+    #[serde(default)]
+    chrome: Chrome,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Chrome {
+    /// The floating player bar's solid, e.g. Refine's #1e1e1e.
+    bar_color: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -243,6 +264,8 @@ struct App {
     menu_color: String,
     text_color: String,
     text_dim: String,
+    /// Refine's `all_bold`: every interface role uses the bold cut.
+    all_bold: bool,
 }
 
 fn parse(json: &str, stem: &'static str) -> Result<Preset, serde_json::Error> {
@@ -250,12 +273,14 @@ fn parse(json: &str, stem: &'static str) -> Result<Preset, serde_json::Error> {
     // The id in the file is what a saved theme records; the stem is only a check.
     let id = if doc.id.is_empty() { stem.to_owned() } else { doc.id.clone() };
     let name = if doc.name.is_empty() { stem.to_owned() } else { doc.name.clone() };
-    if id == DEFAULT_ID {
-        // Apple Music is the design document's, not the desktop file's (see above).
-        return Ok(Preset { id, name, dark: APPLE_DARK, light: APPLE_LIGHT });
-    }
     let named_accent = parse_hex(&doc.accent).unwrap_or(APPLE_ACCENT);
-    Ok(Preset { dark: derive(named_accent, &doc, true), light: derive(named_accent, &doc, false), id, name })
+    Ok(Preset {
+        dark: derive(named_accent, &doc, true),
+        light: derive(named_accent, &doc, false),
+        id,
+        name,
+        all_bold: doc.app.all_bold,
+    })
 }
 
 /// One mode's tokens from a preset's own colours. `dark` picks the side, and with it the
@@ -272,12 +297,19 @@ fn derive(accent: Rgba, doc: &Doc, dark: bool) -> Tokens {
         .unwrap_or_else(|| if luminance(background) < 0.18 { WHITE } else { BLACK });
     // Same for a menu colour: it names the elevated surface of the side it was written for.
     let elevated = parse_hex(&doc.app.menu_color).filter(|c| sides_match(*c, background));
+    let surface_elevated = elevated.unwrap_or_else(|| mix(background, ink, ELEVATED_STEP));
+    // The floating player bar has its own colour (`chrome.bar_color`); when the preset
+    // does not name one, or it belongs to the other mode, the elevated surface stands in.
+    let bar = parse_hex(&doc.chrome.bar_color)
+        .filter(|c| sides_match(*c, background))
+        .unwrap_or(surface_elevated);
     Tokens {
         accent,
         accent_pressed: mix(accent, BLACK, 0.15),
         background,
         surface: mix(background, ink, SURFACE_STEP),
-        surface_elevated: elevated.unwrap_or_else(|| mix(background, ink, ELEVATED_STEP)),
+        surface_elevated,
+        bar,
         text_primary: ink,
         text_secondary: parse_hex(&doc.app.text_dim)
             .filter(|c| contrast(*c, background) >= SECONDARY_CONTRAST)
@@ -438,24 +470,24 @@ mod tests {
     }
 
     #[test]
-    fn apple_music_is_the_default_and_matches_the_design_document() {
-        let apple = preset_or_default(DEFAULT_ID);
-        assert_eq!(apple.id, "apple-music");
-        assert_eq!(apple.dark.accent, Rgba::new(0xFA, 0x2D, 0x48));
-        assert_eq!(apple.dark.background, BLACK);
-        assert_eq!(apple.dark.surface, Rgba::new(0x1C, 0x1C, 0x1E));
-        assert_eq!(apple.dark.surface_elevated, Rgba::new(0x2C, 0x2C, 0x2E));
-        assert_eq!(apple.dark.text_primary, WHITE);
-        assert_eq!(apple.dark.text_secondary, Rgba::new(0x8E, 0x8E, 0x93));
-        assert_eq!(apple.dark.separator, Rgba::new(0x38, 0x38, 0x3A));
-        assert_eq!(apple.light.background, WHITE);
-        assert_eq!(apple.light.surface, Rgba::new(0xF2, 0xF2, 0xF7));
-        assert_eq!(apple.light.text_primary, BLACK);
-        assert_eq!(apple.light.text_secondary, Rgba::new(0x6C, 0x6C, 0x70));
-        assert_eq!(apple.light.separator, Rgba::new(0xC6, 0xC6, 0xC8));
+    fn refine_is_the_default_and_uses_its_own_colours_and_bold() {
+        let refine = preset_or_default(DEFAULT_ID);
+        assert_eq!(refine.id, "apple-music-v3");
+        assert_eq!(refine.name, "Apple Music Refine");
+        // D13/task 08's follow-up: Refine is the default and keeps its own file colours,
+        // derived through the same WCAG-safe path every other preset takes.
+        assert!(refine.all_bold, "Refine draws every interface role bold");
+        assert_eq!(refine.dark.accent, APPLE_ACCENT);
+        assert_eq!(refine.dark.background, BLACK);
+        assert_eq!(refine.dark.text_primary, WHITE);
+        assert_eq!(refine.dark.surface, mix(BLACK, WHITE, SURFACE_STEP));
+        assert_eq!(refine.dark.surface_elevated, Rgba::new(0x0A, 0x0A, 0x0A));
+        assert_eq!(refine.dark.bar, Rgba::new(0x1E, 0x1E, 0x1E));
+        assert_eq!(refine.light.background, WHITE);
+        assert_eq!(refine.light.text_primary, BLACK);
         // Both modes share the accent; the two modes are not the same palette.
-        assert_eq!(apple.dark.accent, apple.light.accent);
-        assert_ne!(apple.dark.background, apple.light.background);
+        assert_eq!(refine.dark.accent, refine.light.accent);
+        assert_ne!(refine.dark.background, refine.light.background);
         // An unknown saved theme lands on the default instead of nothing.
         assert_eq!(preset_or_default("a-theme-that-was-removed").id, DEFAULT_ID);
     }
