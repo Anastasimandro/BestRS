@@ -98,6 +98,16 @@ inside a page aims to read like the desktop.
    (D6); the precomputed blur is used on Now Playing and Lyrics, where the plan puts it
    (07 §3.4).
 
+## Reference caveat (2026-12-12)
+
+The desktop that was open for the measurements is the **installed release**
+(`C:\Program Files\ytm-rs\ytm-rs.exe`), whose `app.ron` names `apple-music-v3`. Its
+bundled Refine is **older than the repo's preset**: it draws a full-width 40 dp player
+bar (the repo preset says floating, 60, radius 50) and its cards show no 1 dp outline.
+The reference for 25b is the repo's `assets/themes/presets/apple-music-v3.json` plus the
+plan (floating pill, glass, static blur, bold); a dev build of the desktop would be
+needed for a true live Refine pair.
+
 ## Reference used in this pass
 
 The desktop `ytm-rs` was measured live at **1200 × 768** (sidebar 240, page content 916):

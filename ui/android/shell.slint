@@ -28,27 +28,40 @@ component RefineBackdrop inherits Rectangle {
         height: 100%;
         source: Player.background;
         image-fit: cover;
+        // Refine's `background.layer.opacity` 0.55: the cover is a hint under the scrim,
+        // not a picture of its own.
+        opacity: 0.55;
     }
-    // Refine's `scrim_across`: a horizontal scrim over the cover (its
-    // `scrim_gradient` 0.15 -> 0.45), so the page reads as one dark sheet rather than a
-    // centred picture.
+    // Refine's `scrim_across`: a horizontal scrim whose centre is almost black and whose
+    // edges keep a little light (the live Refine capture reads #3d3d3d at the edges and
+    // pure black in the centre), so the page reads as one dark sheet with a vignette.
     Rectangle {
         width: 100%;
         height: 100%;
         background: @linear-gradient(90deg,
-            Palette.background.with-alpha(0.45) 0%,
-            Palette.background.with-alpha(0.15) 50%,
-            Palette.background.with-alpha(0.45) 100%);
+            Palette.background.with-alpha(0.10) 0%,
+            Palette.background.with-alpha(0.55) 50%,
+            Palette.background.with-alpha(0.10) 100%);
     }
-    // A second, vertical dim (`page_dim` 0.55) so the title and rows keep contrast and
-    // the tab bar and mini player have something quiet to sit on.
+    // The edge light: a neutral lift at both sides, never a colour.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(90deg,
+            Palette.text-primary.with-alpha(0.10) 0%,
+            Palette.text-primary.with-alpha(0.0) 30%,
+            Palette.text-primary.with-alpha(0.0) 70%,
+            Palette.text-primary.with-alpha(0.10) 100%);
+    }
+    // A gentle vertical dim (`page_dim` 0.55): the top keeps some light, the bottom goes
+    // darker under the chrome, without turning the page into a flat black sheet.
     Rectangle {
         width: 100%;
         height: 100%;
         background: @linear-gradient(180deg,
-            Palette.background.with-alpha(0.25) 0%,
-            Palette.background.with-alpha(0.55) 42%,
-            Palette.background.with-alpha(0.88) 100%);
+            Palette.text-primary.with-alpha(0.06) 0%,
+            Palette.background.with-alpha(0.10) 35%,
+            Palette.background.with-alpha(0.45) 100%);
     }
 }
 
