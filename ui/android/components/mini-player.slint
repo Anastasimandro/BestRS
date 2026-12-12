@@ -66,19 +66,21 @@ export component MiniPlayer inherits Rectangle {
         animate opacity { duration: 120ms; }
     }
 
-    // Task 25b: the Refine bar's progress line at the bottom (`progress_px` 3).
+    // Task 25b: the Refine bar's progress line at the bottom (`progress_px` 3,
+    // `progress_inset` 60 total). The 30 dp inset also keeps it inside the pill's
+    // straight bottom edge instead of crossing the rounded corners.
     Rectangle {
-        x: 14px;
+        x: 30px;
         y: parent.height - 3px;
-        width: parent.width - 28px;
+        width: parent.width - 60px;
         height: 3px;
         border-radius: 1.5px;
         background: Palette.control-fill;
     }
     Rectangle {
-        x: 14px;
+        x: 30px;
         y: parent.height - 3px;
-        width: (parent.width - 28px) * root.progress;
+        width: (parent.width - 60px) * root.progress;
         height: 3px;
         border-radius: 1.5px;
         background: Palette.text-primary;

@@ -245,10 +245,11 @@ export component QueueSheet inherits Rectangle {
         background: Palette.surface-elevated.with-alpha(0.92);
         backdrop-blur: 30px;
         border-width: 1px;
-        border-color: Palette.text-primary.with-alpha(0.10);
-        drop-shadow-blur: 30px;
-        drop-shadow-offset-y: 10px;
-        drop-shadow-color: Palette.background.with-alpha(0.5);
+        border-color: Palette.text-primary.with-alpha(0.15);
+        // Refine's `menu_look.shadow` [15, 50, 0.75].
+        drop-shadow-blur: 50px;
+        drop-shadow-offset-y: 15px;
+        drop-shadow-color: Palette.background.with-alpha(0.75);
         clip: true;
         VerticalLayout {
             padding-bottom: root.safe-bottom;
