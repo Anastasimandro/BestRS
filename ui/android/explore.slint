@@ -229,6 +229,8 @@ export component ExplorePage inherits Rectangle {
                     font-size: Typography.section-header;
                     font-weight: Typography.section-header-weight;
                 }
+                // Task 25b: the desktop's 12 dp under a section title.
+                Rectangle { height: 12px; }
                 for row[j] in Explore.top-songs: TrackRow {
                     title: row.title;
                     artist: row.artist;
@@ -254,7 +256,8 @@ export component ExplorePage inherits Rectangle {
             // The mood groups: each a horizontal scroller, so a group with twenty genres
             // stays reachable with a thumb. Tapping a mood opens its page (task 13).
             for group[g] in Explore.mood-groups: VerticalLayout {
-                spacing: Palette.spacing-unit * 2;
+                // Task 25b: the desktop's 12 dp under a section title.
+                spacing: Palette.spacing-unit * 3;
                 Text {
                     text: group.title;
                     color: Palette.text-primary;
@@ -347,6 +350,8 @@ export component MoodPage inherits Rectangle {
                         font-size: Typography.section-header;
                         font-weight: Typography.section-header-weight;
                     }
+                    // Task 25b: the desktop's 12 dp under a section title.
+                    Rectangle { height: 12px; }
                     for row[j] in shelf.rows: TrackRow {
                         title: row.title;
                         artist: row.artist;

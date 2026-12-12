@@ -390,6 +390,8 @@ export component ArtistPage inherits Rectangle {
                     font-size: Typography.section-header;
                     font-weight: Typography.section-header-weight;
                 }
+                // Task 25b: the desktop's 12 dp under a section title.
+                Rectangle { height: 12px; }
                 for row[j] in Artist.rows: TrackRow {
                     title: row.title;
                     artist: row.artist;

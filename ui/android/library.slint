@@ -108,7 +108,7 @@ export global Library {
 // One artwork card of the grid: a square cover, the title and the subtitle under it. The
 // fixed size keeps the ListView delegate a constant height, which is what a virtualised
 // list needs. Task 25b: the desktop's CARD is 180 wide and 238 high; two fit the 444 dp
-// reference width, and still fit the 360 dp minimum at 160 (10 §9).
+// reference width, and shrink below that to keep fitting the 360 dp minimum (10 §9).
 component LibCard inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
@@ -484,6 +484,11 @@ export component LibraryPage inherits Rectangle {
                             height: 260px;
 
                             HorizontalLayout {
+                                // The delegate is as wide as the list; give the layout that
+                                // width so LibCard's `parent.width` is concrete and cannot
+                                // form a preferred-size loop with it.
+                                width: parent.width;
+                                height: parent.height;
                                 alignment: start;
                                 // Task 25b: the desktop grid's 20 px column gap.
                                 spacing: Palette.spacing-unit * 5;
