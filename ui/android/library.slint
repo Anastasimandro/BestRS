@@ -133,10 +133,7 @@ component LibCard inherits Rectangle {
         height: root.card-width;
         border-radius: Palette.radius-m;
         background: Palette.control-fill;
-        // Task 25b: Refine's card shadow and 1 dp image outline.
-        drop-shadow-blur: 18px;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-color: Palette.background.with-alpha(0.35);
+        // Task 25b: Refine's 1 dp image outline; its card look has no shadow.
 
         Image {
             width: parent.width;
