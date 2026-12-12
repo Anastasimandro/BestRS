@@ -69,6 +69,8 @@ export component TrackRow inherits Rectangle {
             height: 40px;
             border-radius: Palette.radius-s;
             background: Palette.control-fill;
+            // Task 25b: the desktop centres the cover on the row's 56 dp (`cy - thumb/2`).
+            cross-axis-self-alignment: center;
 
             Image {
                 width: 40px;
@@ -81,6 +83,9 @@ export component TrackRow inherits Rectangle {
 
         VerticalLayout {
             vertical-stretch: 1;
+            // Task 25b: fill the row, so the duration and menu sit at the right edge as
+            // they do on the desktop instead of leaving a dead band after short titles.
+            horizontal-stretch: 1;
             alignment: center;
             spacing: 2px;
 

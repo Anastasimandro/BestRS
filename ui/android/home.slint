@@ -225,14 +225,24 @@ export component HomePage inherits Rectangle {
                     // Task 25b: the desktop's 12 dp between a section title and its rows
                     // (`shelf_header`); a spacer, not the layout spacing, so rows stay tight.
                     Rectangle { height: 12px; }
-                    for row[j] in shelf.rows: TrackRow {
-                        title: row.title;
-                        artist: row.artist;
-                        duration: row.duration;
-                        artwork: row.artwork;
-                        menu-label: Home.menu-label;
-                        clicked => {
-                            Home.row-clicked(j);
+                    // Task 25b: the desktop's row pitch is 64 (56 row + 8 gap) — see
+                    // `widgets.rs` row_height. The 8 dp lives under each row, not in the
+                    // list layout, so the first row starts right after the title.
+                    for row[j] in shelf.rows: Rectangle {
+                        width: parent.width;
+                        height: 64px;
+
+                        TrackRow {
+                            width: parent.width;
+                            height: 56px;
+                            title: row.title;
+                            artist: row.artist;
+                            duration: row.duration;
+                            artwork: row.artwork;
+                            menu-label: Home.menu-label;
+                            clicked => {
+                                Home.row-clicked(j);
+                            }
                         }
                     }
                 }
@@ -381,16 +391,23 @@ export component TrackListPage inherits Rectangle {
             ListView {
                 width: parent.width;
                 height: parent.height;
-                for row[i] in Home.list-rows: TrackRow {
+                // Task 25b: 56 dp row + the desktop's 8 dp pitch gap.
+                for row[i] in Home.list-rows: Rectangle {
                     // A ListView delegate is not stretched to the list width by itself.
                     width: parent.width;
-                    title: row.title;
-                    artist: row.artist;
-                    duration: row.duration;
-                    artwork: row.artwork;
-                    menu-label: root.menu-label;
-                    clicked => {
-                        Home.row-clicked(i);
+                    height: 64px;
+
+                    TrackRow {
+                        width: parent.width;
+                        height: 56px;
+                        title: row.title;
+                        artist: row.artist;
+                        duration: row.duration;
+                        artwork: row.artwork;
+                        menu-label: root.menu-label;
+                        clicked => {
+                            Home.row-clicked(i);
+                        }
                     }
                 }
             }

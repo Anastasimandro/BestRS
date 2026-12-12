@@ -240,15 +240,22 @@ export component CollectionPage inherits Rectangle {
             list := ListView {
                 width: parent.width;
                 height: parent.height;
-                for row[i] in Collection.rows: TrackRow {
+                // Task 25b: 56 dp row + the desktop's 8 dp pitch gap.
+                for row[i] in Collection.rows: Rectangle {
                     width: parent.width;
-                    title: row.title;
-                    artist: row.artist;
-                    duration: row.duration;
-                    artwork: row.artwork;
-                    menu-label: Collection.menu-label;
-                    clicked => {
-                        Collection.song-clicked(i);
+                    height: 64px;
+
+                    TrackRow {
+                        width: parent.width;
+                        height: 56px;
+                        title: row.title;
+                        artist: row.artist;
+                        duration: row.duration;
+                        artwork: row.artwork;
+                        menu-label: Collection.menu-label;
+                        clicked => {
+                            Collection.song-clicked(i);
+                        }
                     }
                 }
             }
@@ -392,14 +399,22 @@ export component ArtistPage inherits Rectangle {
                 }
                 // Task 25b: the desktop's 12 dp under a section title.
                 Rectangle { height: 12px; }
-                for row[j] in Artist.rows: TrackRow {
-                    title: row.title;
-                    artist: row.artist;
-                    duration: row.duration;
-                    artwork: row.artwork;
-                    menu-label: Artist.menu-label;
-                    clicked => {
-                        Artist.song-clicked(j);
+                // Task 25b: 56 dp row + the desktop's 8 dp pitch gap.
+                for row[j] in Artist.rows: Rectangle {
+                    width: parent.width;
+                    height: 64px;
+
+                    TrackRow {
+                        width: parent.width;
+                        height: 56px;
+                        title: row.title;
+                        artist: row.artist;
+                        duration: row.duration;
+                        artwork: row.artwork;
+                        menu-label: Artist.menu-label;
+                        clicked => {
+                            Artist.song-clicked(j);
+                        }
                     }
                 }
             }

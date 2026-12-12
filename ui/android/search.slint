@@ -108,12 +108,21 @@ component SearchField inherits Rectangle {
     // which folds the soft keyboard down so the results get the whole page.
     callback submitted(string);
 
+    // Task 25b: the desktop search pill is ~44 dp tall (miMo measured the live desktop);
+    // the 52 dp band stays as the touch area, the visible pill is 44.
     height: 52px;
-    border-radius: 26px;
-    background: Palette.surface;
-    border-width: 1px;
-    border-color: Palette.separator;
+    background: Palette.surface.with-alpha(0.0);
     accessible-role: none;
+
+    pill := Rectangle {
+        y: 4px;
+        width: 100%;
+        height: 44px;
+        border-radius: 22px;
+        background: Palette.surface;
+        border-width: 1px;
+        border-color: Palette.separator;
+    }
 
     HorizontalLayout {
         padding-left: 16px;
@@ -492,14 +501,22 @@ export component SearchPage inherits Rectangle {
                         }
                         // Task 25b: the desktop's 12 dp under a section title.
                         Rectangle { height: 12px; }
-                        for row[i] in Search.songs: TrackRow {
-                            title: row.title;
-                            artist: row.artist;
-                            duration: row.duration;
-                            artwork: row.artwork;
-                            menu-label: Search.menu-label;
-                            clicked => {
-                                Search.song-clicked(i);
+                        // Task 25b: the desktop's 64 dp row pitch (56 + 8).
+                        for row[i] in Search.songs: Rectangle {
+                            width: parent.width;
+                            height: 64px;
+
+                            TrackRow {
+                                width: parent.width;
+                                height: 56px;
+                                title: row.title;
+                                artist: row.artist;
+                                duration: row.duration;
+                                artwork: row.artwork;
+                                menu-label: Search.menu-label;
+                                clicked => {
+                                    Search.song-clicked(i);
+                                }
                             }
                         }
                     }
@@ -534,14 +551,22 @@ export component SearchPage inherits Rectangle {
                         }
                         // Task 25b: the desktop's 12 dp under a section title.
                         Rectangle { height: 12px; }
-                        for row[i] in Search.videos: TrackRow {
-                            title: row.title;
-                            artist: row.artist;
-                            duration: row.duration;
-                            artwork: row.artwork;
-                            menu-label: Search.menu-label;
-                            clicked => {
-                                Search.video-clicked(i);
+                        // Task 25b: the desktop's 64 dp row pitch (56 + 8).
+                        for row[i] in Search.videos: Rectangle {
+                            width: parent.width;
+                            height: 64px;
+
+                            TrackRow {
+                                width: parent.width;
+                                height: 56px;
+                                title: row.title;
+                                artist: row.artist;
+                                duration: row.duration;
+                                artwork: row.artwork;
+                                menu-label: Search.menu-label;
+                                clicked => {
+                                    Search.video-clicked(i);
+                                }
                             }
                         }
                     }
@@ -574,14 +599,23 @@ export component SearchPage inherits Rectangle {
                             font-size: Typography.section-header;
                             font-weight: Typography.section-header-weight;
                         }
-                        for row[i] in Search.episodes: TrackRow {
-                            title: row.title;
-                            artist: row.artist;
-                            duration: row.duration;
-                            artwork: row.artwork;
-                            menu-label: Search.menu-label;
-                            clicked => {
-                                Search.episode-clicked(i);
+                        Rectangle { height: 12px; }
+                        // Task 25b: the desktop's 64 dp row pitch (56 + 8).
+                        for row[i] in Search.episodes: Rectangle {
+                            width: parent.width;
+                            height: 64px;
+
+                            TrackRow {
+                                width: parent.width;
+                                height: 56px;
+                                title: row.title;
+                                artist: row.artist;
+                                duration: row.duration;
+                                artwork: row.artwork;
+                                menu-label: Search.menu-label;
+                                clicked => {
+                                    Search.episode-clicked(i);
+                                }
                             }
                         }
                     }
