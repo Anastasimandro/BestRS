@@ -499,7 +499,7 @@ export component LibraryPage inherits Rectangle {
                                 spacing: Palette.spacing-unit * 5;
 
                                 LibCard {
-                                    card-width: min(180px, ((grid-row-layout.width - Palette.spacing-unit * 5) / 2) * 1px);
+                                    card-width: min(180px, (grid-row-layout.width - Palette.spacing-unit * 5) * 0.5);
                                     title: grid-row.left-title;
                                     subtitle: grid-row.left-subtitle;
                                     artwork: grid-row.left-artwork;
@@ -509,7 +509,7 @@ export component LibraryPage inherits Rectangle {
                                 }
 
                                 if grid-row.has-right: LibCard {
-                                    card-width: min(180px, ((grid-row-layout.width - Palette.spacing-unit * 5) / 2) * 1px);
+                                    card-width: min(180px, (grid-row-layout.width - Palette.spacing-unit * 5) * 0.5);
                                     title: grid-row.right-title;
                                     subtitle: grid-row.right-subtitle;
                                     artwork: grid-row.right-artwork;
@@ -521,7 +521,7 @@ export component LibraryPage inherits Rectangle {
                                 // An odd list's last row keeps its single card in the left
                                 // column instead of centring it.
                                 if !grid-row.has-right: Rectangle {
-                                    width: min(180px, ((grid-row-layout.width - Palette.spacing-unit * 5) / 2) * 1px);
+                                    width: min(180px, (grid-row-layout.width - Palette.spacing-unit * 5) * 0.5);
                                     height: 1px;
                                 }
                             }
