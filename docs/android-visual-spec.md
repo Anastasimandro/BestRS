@@ -68,7 +68,7 @@ inside a page aims to read like the desktop.
 - **Liquid glass (Slint 1.19 `backdrop-blur`):** the floating bar is `Palette.bar` at
   85 % + 25 dp blur, a 1 dp white 8 % border and the preset's `bar_shadow`; the tab bar
   is the page colour at 72 % + 24 dp blur; the search and filter pills are 10 % fill +
-  20 dp blur; the queue sheet is 92 % + 30 dp blur.
+  20 dp blur; the queue sheet is 80 % + 30 dp blur.
 - **Cards and covers:** 1 dp white 15 % image outline (`card_look.image_outline`); the
   preset leaves the card shadow unset, so cards add none. The Now Playing and collection
   covers use radius 20 and the preset's soft shadow (`cover.radius`, `cover.shadow_blur`).
