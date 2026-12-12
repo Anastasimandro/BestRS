@@ -113,12 +113,15 @@ component LibCard inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
     in property <image> artwork;
+    // 180 at the 444 dp reference, shrinking to fit two cards down to the 360 dp minimum
+    // (10 §9) instead of clipping the second one. The grid delegate works the width out
+    // from its own concrete row width and passes it in; a component root cannot read
+    // `parent.width` in Slint.
+    in property <length> card-width: 180px;
     callback clicked();
 
-    // 180 at the 444 dp reference, shrinking to fit two cards down to the 360 dp minimum
-    // (10 §9) instead of clipping the second one.
-    width: min(180px, (parent.width - Palette.spacing-unit * 5) / 2);
-    height: self.width + 58px;
+    width: root.card-width;
+    height: root.card-width + 58px;
     accessible-role: button;
     accessible-label: root.title;
     accessible-description: root.subtitle;
@@ -126,8 +129,8 @@ component LibCard inherits Rectangle {
     Rectangle {
         x: 0;
         y: 0;
-        width: root.width;
-        height: root.width;
+        width: root.card-width;
+        height: root.card-width;
         border-radius: Palette.radius-m;
         background: Palette.control-fill;
 
@@ -154,8 +157,8 @@ component LibCard inherits Rectangle {
     // Flowed, not positioned, so a larger system font grows the lines together.
     VerticalLayout {
         x: 0;
-        y: root.width + 10px;
-        width: root.width;
+        y: root.card-width + 10px;
+        width: root.card-width;
         spacing: 2px;
 
         Text {
@@ -485,10 +488,10 @@ export component LibraryPage inherits Rectangle {
                             // Task 25b: the desktop grid's 180 px cards with a 22 px row gap.
                             height: 260px;
 
-                            HorizontalLayout {
-                                // The delegate is as wide as the list; give the layout that
-                                // width so LibCard's `parent.width` is concrete and cannot
-                                // form a preferred-size loop with it.
+                            grid-row-layout := HorizontalLayout {
+                                // The delegate is as wide as the list: both cards and their
+                                // gap divide that concrete width. (A component root cannot
+                                // read `parent.width`, so LibCard takes it as a property.)
                                 width: parent.width;
                                 height: parent.height;
                                 alignment: start;
@@ -496,6 +499,7 @@ export component LibraryPage inherits Rectangle {
                                 spacing: Palette.spacing-unit * 5;
 
                                 LibCard {
+                                    card-width: min(180px, ((grid-row-layout.width - Palette.spacing-unit * 5) / 2) * 1px);
                                     title: grid-row.left-title;
                                     subtitle: grid-row.left-subtitle;
                                     artwork: grid-row.left-artwork;
@@ -505,6 +509,7 @@ export component LibraryPage inherits Rectangle {
                                 }
 
                                 if grid-row.has-right: LibCard {
+                                    card-width: min(180px, ((grid-row-layout.width - Palette.spacing-unit * 5) / 2) * 1px);
                                     title: grid-row.right-title;
                                     subtitle: grid-row.right-subtitle;
                                     artwork: grid-row.right-artwork;
@@ -516,7 +521,7 @@ export component LibraryPage inherits Rectangle {
                                 // An odd list's last row keeps its single card in the left
                                 // column instead of centring it.
                                 if !grid-row.has-right: Rectangle {
-                                    width: (parent.width - Palette.spacing-unit * 5) / 2;
+                                    width: min(180px, ((grid-row-layout.width - Palette.spacing-unit * 5) / 2) * 1px);
                                     height: 1px;
                                 }
                             }
