@@ -67,7 +67,8 @@ export component TrackRow inherits Rectangle {
         Rectangle {
             width: 40px;
             height: 40px;
-            border-radius: Palette.radius-s;
+            // Task 25b: Refine's `app.thumb_radius` 10.
+            border-radius: 10px;
             background: Palette.control-fill;
             // Task 25b: the desktop centres the cover on the row's 56 dp (`cy - thumb/2`).
             cross-axis-self-alignment: center;
