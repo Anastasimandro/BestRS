@@ -51,28 +51,31 @@ component ShelfCard inherits Rectangle {
         }
     }
 
-    Text {
+    // Flowed, not positioned: at a 130 % system font the two lines grow together instead
+// of overlapping (10 §9 / 07 §10).
+    VerticalLayout {
         x: 0;
         y: 190px;
         width: 180px;
-        text: root.item.title;
-        color: Palette.text-primary;
-        font-size: Typography.card-title;
-        font-weight: Typography.card-title-weight;
-        overflow: elide;
-        wrap: no-wrap;
-    }
+        spacing: 2px;
 
-    Text {
-        x: 0;
-        y: 208px;
-        width: 180px;
-        text: root.item.subtitle;
-        color: Palette.text-secondary;
-        font-size: Typography.footnote;
-        font-weight: Typography.footnote-weight;
-        overflow: elide;
-        wrap: no-wrap;
+        Text {
+            text: root.item.title;
+            color: Palette.text-primary;
+            font-size: Typography.card-title;
+            font-weight: Typography.card-title-weight;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+
+        Text {
+            text: root.item.subtitle;
+            color: Palette.text-secondary;
+            font-size: Typography.footnote;
+            font-weight: Typography.footnote-weight;
+            overflow: elide;
+            wrap: no-wrap;
+        }
     }
 
     touch := TouchArea {

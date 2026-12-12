@@ -151,28 +151,30 @@ component LibCard inherits Rectangle {
         }
     }
 
-    Text {
+    // Flowed, not positioned, so a larger system font grows the lines together.
+    VerticalLayout {
         x: 0;
         y: root.width + 10px;
         width: root.width;
-        text: root.title;
-        color: Palette.text-primary;
-        font-size: Typography.card-title;
-        font-weight: Typography.card-title-weight;
-        overflow: elide;
-        wrap: no-wrap;
-    }
+        spacing: 2px;
 
-    Text {
-        x: 0;
-        y: root.width + 28px;
-        width: root.width;
-        text: root.subtitle;
-        color: Palette.text-secondary;
-        font-size: Typography.footnote;
-        font-weight: Typography.footnote-weight;
-        overflow: elide;
-        wrap: no-wrap;
+        Text {
+            text: root.title;
+            color: Palette.text-primary;
+            font-size: Typography.card-title;
+            font-weight: Typography.card-title-weight;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+
+        Text {
+            text: root.subtitle;
+            color: Palette.text-secondary;
+            font-size: Typography.footnote;
+            font-weight: Typography.footnote-weight;
+            overflow: elide;
+            wrap: no-wrap;
+        }
     }
 
     touch := TouchArea {

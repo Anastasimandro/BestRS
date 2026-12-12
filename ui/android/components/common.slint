@@ -3,6 +3,7 @@
 // Everything here reads Palette; there is no colour literal in this file (07 §7.4).
 
 import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
 import { ComponentState } from "types.slint";
 
 // A 24 × 24 glyph drawn from Rectangles and Paths, so the app ships no icon font and no
@@ -453,8 +454,8 @@ export component TextButton inherits Rectangle {
         label-text := Text {
             text: root.label;
             color: root.accent ? Palette.background : Palette.text-primary;
-            font-size: 14px;
-            font-weight: 600;
+            font-size: Typography.pill-label;
+            font-weight: Typography.pill-label-weight;
             vertical-alignment: center;
         }
     }
