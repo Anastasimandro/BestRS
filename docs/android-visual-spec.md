@@ -78,10 +78,13 @@ inside a page aims to read like the desktop.
    (D6); the precomputed blur is used on Now Playing and Lyrics, where the plan puts it
    (07 §3.4).
 
-## Known gap in this pass
+## Reference used in this pass
 
-The live desktop at 444 × 986 could not be produced on the development machine: there is
-no desktop binary in the tree, `05` §1 says the machine does not build, and the
-`BESTRS_MOBILE` switch named in `11` §4 does not exist in the code. The reference for this
-pass is the desktop source above plus the desktop captures in `docs/readme/`. The
-side-by-side capture remains pending for the next session that has a runnable desktop.
+The desktop `ytm-rs` was measured live at **1200 × 768** (sidebar 240, page content 916):
+gutter 22, chips 34, section header 24, card 180/18, row 56 with a 64 pitch, thumb 40.
+That measurement, plus the source table above, is the reference for the shared language.
+
+A **444 × 986** window could not be produced here: there is no desktop binary in the tree,
+`05` §1 says the machine does not build, the `BESTRS_MOBILE` switch named in `11` §4 does
+not exist in the code, and the panel is only 768 tall. A true side-by-side at the phone's
+logical size remains for `25b-ii` onwards.
