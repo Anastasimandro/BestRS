@@ -3680,6 +3680,29 @@ impl Controller {
     pub fn tick(&self) -> bool {
         let now = self.started.elapsed().as_secs_f64();
         let mut changed = false;
+        // Reconcile the account flag with the backend's authoritative session. A WebView
+        // sign-in finishes on the backend thread while the Slint window is paused; if its
+        // `Resp::LoggedIn(true)` is not seen, the open Settings/Library pages keep saying
+        // "Not signed in" until the app is relaunched. `account()` is an `Arc` clone under
+        // a read lock (no JNI), so checking once a frame is cheap; when it disagrees with
+        // what the UI believes, do exactly what the `Resp::LoggedIn` arm does.
+        let backend_signed_in = self.backend.is_logged_in();
+        if self.logged_in.get() != backend_signed_in {
+            let was = self.logged_in.replace(backend_signed_in);
+            // Another account (or none) has its own ratings, so the heart starts over.
+            *self.likes.borrow_mut() = crate::android_ratings::Likes::new();
+            #[cfg(target_os = "android")]
+            if was && !backend_signed_in {
+                // The notification has no sign-in surface; the service still logs it.
+                crate::android_media::on_session_expired();
+            }
+            #[cfg(not(target_os = "android"))]
+            let _ = was;
+            self.search.borrow_mut().on_logged_in(backend_signed_in);
+            self.library.borrow_mut().on_logged_in(backend_signed_in);
+            log::info!("account: reconciled with the backend session (signed in: {backend_signed_in})");
+            changed = true;
+        }
         if let Some((query, round)) = self.search.borrow_mut().due_suggest(now) {
             self.backend.request(Req::Suggest { query, round });
             changed = true;
