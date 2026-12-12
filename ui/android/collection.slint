@@ -138,7 +138,8 @@ export component CollectionPage inherits Rectangle {
         // preferred-size feedback from the wrapped description into the page width.
         x: 0;
         y: 0;
-        padding-top: root.safe-top + Palette.spacing-unit * 2;
+        // Task 25b: the desktop's 18 dp top air before the header.
+        padding-top: root.safe-top + 18px;
         // Task 25b: the live desktop's page gutter is 22 dp (`pages.rs` / measured).
         padding-left: 22px;
         padding-right: 22px;
@@ -299,14 +300,17 @@ export component ArtistPage inherits Rectangle {
 
         body := VerticalLayout {
             padding-top: root.safe-top;
-            padding-left: Palette.spacing-unit * 4;
-            padding-right: Palette.spacing-unit * 4;
+            // Task 25b: the live desktop's page gutter is 22 dp.
+            padding-left: 22px;
+            padding-right: 22px;
             padding-bottom: Palette.spacing-unit * 10;
             spacing: Palette.spacing-unit * 3;
 
-            // The hero banner; a plain token fill stands in when YouTube sends none.
+            // The hero banner; a plain token fill stands in when YouTube sends none. Task 25b:
+            // the desktop's hero at this width is 240 high (`(w*0.34).clamp(240, 380)`) and
+            // the 58 px name sits over its bottom-left, over a scrim, not under it.
             Rectangle {
-                height: 170px;
+                height: 240px;
                 border-radius: Palette.radius-l;
                 background: Palette.control-fill;
                 clip: true;
@@ -318,22 +322,41 @@ export component ArtistPage inherits Rectangle {
                     image-fit: cover;
                     accessible-role: none;
                 }
-            }
 
-            Text {
-                text: Artist.name;
-                color: Palette.text-primary;
-                font-size: Typography.large-title;
-                font-weight: Typography.large-title-weight;
-                overflow: elide;
-                wrap: no-wrap;
-            }
+                Rectangle {
+                    y: parent.height - 116px;
+                    width: parent.width;
+                    height: 116px;
+                    background: @linear-gradient(180deg, Palette.background.with-alpha(0.0) 0%, Palette.background.with-alpha(0.55) 100%);
+                }
 
-            if Artist.subscribers != "": Text {
-                text: Artist.subscribers;
-                color: Palette.text-secondary;
-                font-size: Typography.footnote;
-                font-weight: Typography.footnote-weight;
+                Text {
+                    x: 16px;
+                    y: parent.height - 96px;
+                    width: parent.width - 32px;
+                    height: 70px;
+                    text: Artist.name;
+                    color: Palette.text-primary;
+                    font-size: Typography.artist-name;
+                    font-weight: Typography.artist-name-weight;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: no-wrap;
+                }
+
+                if Artist.subscribers != "": Text {
+                    x: 16px;
+                    y: parent.height - 26px;
+                    width: parent.width - 32px;
+                    height: 18px;
+                    text: Artist.subscribers;
+                    color: Palette.text-secondary;
+                    font-size: Typography.footnote;
+                    font-weight: Typography.footnote-weight;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: no-wrap;
+                }
             }
 
             HorizontalLayout {

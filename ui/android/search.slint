@@ -316,7 +316,8 @@ export component SearchPage inherits Rectangle {
     VerticalLayout {
         width: parent.width;
         height: parent.height;
-        padding-top: root.safe-top + Palette.spacing-unit * 4;
+        // Task 25b: the desktop page's 18 dp top air.
+        padding-top: root.safe-top + 18px;
         // Task 25b: the live desktop's page gutter is 22 dp (`pages.rs` / measured).
         padding-left: 22px;
         padding-right: 22px;

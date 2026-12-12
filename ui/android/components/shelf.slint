@@ -127,8 +127,9 @@ export component Shelf inherits Rectangle {
     callback item-clicked(int);
 
     // Task 25b: the desktop's shelf header (26 top + 24 heading + 12 bottom) over the
-    // 238 dp cards. Keep the 48 dp header target for touch and carry the extra as air.
-    height: 298px;
+    // 238 dp cards. The heading row is only as tall as the type; the "See all" button
+    // keeps its 48 dp target as an overlay, so the air stays 26/12 instead of 38/24.
+    height: title-text.preferred-height + 250px;
     opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
     accessible-role: groupbox;
     accessible-label: root.title;
@@ -146,21 +147,30 @@ export component Shelf inherits Rectangle {
         // Task 25b: the desktop's 12 dp between a shelf title and its cards.
         spacing: 12px;
 
-        HorizontalLayout {
-            height: 48px;
+        // Task 25b: only the heading's height, so the shelf air is the desktop's 26/12.
+        // The 48 dp `See all` target is an overlay that reaches into the air above and
+        // below; the visible 38 dp pill stays on the heading line.
+        Rectangle {
+            height: title-text.preferred-height;
 
-            Text {
+            title-text := Text {
+                x: 0;
+                // Leaves room for the longest "See all" translation, which the desktop measures.
+                width: root.width - (root.show-see-all ? 150px : 0px);
+                // No explicit height: the header Rectangle takes this Text's preferred
+                // height, and an explicit height here would close a binding loop.
                 text: root.title;
                 color: Palette.text-primary;
                 font-size: Typography.section-header;
                 font-weight: Typography.section-header-weight;
                 vertical-alignment: center;
-                horizontal-stretch: 1;
                 overflow: elide;
                 wrap: no-wrap;
             }
 
             if root.show-see-all: TextButton {
+                x: root.width - self.width;
+                y: (parent.height - self.height) * 0.5;
                 label: root.see-all-label;
                 enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
                 highlighted: root.state == ComponentState.pressed;
