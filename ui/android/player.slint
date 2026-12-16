@@ -343,20 +343,6 @@ export component NowPlaying inherits Rectangle {
     property <length> content-y: root.pulling ? root.drag-y : 0px;
     animate content-y { duration: 220ms; easing: ease-out; }
 
-    // The big play button's glyph pops when the state flips, like the small buttons.
-    in property <bool> is-playing: Player.playing;
-    property <bool> play-pop: false;
-    changed is-playing => {
-        root.play-pop = true;
-    }
-    Timer {
-        interval: 16ms;
-        running: root.play-pop;
-        triggered => {
-            root.play-pop = false;
-        }
-    }
-
     swipe := TouchArea {
         x: 0; y: 0;
         width: 100%; height: 100%;
@@ -370,6 +356,9 @@ export component NowPlaying inherits Rectangle {
             if (e.kind == PointerEventKind.up) {
                 root.pulling = false;
                 if (root.drag-y > 120px) {
+                    Player.close-now();
+                } else if (root.drag-y < 6px && root.start-y < root.safe-top + 48px) {
+                    // A tap on the grabber strip closes too.
                     Player.close-now();
                 }
                 root.drag-y = 0px;
@@ -389,39 +378,25 @@ export component NowPlaying inherits Rectangle {
         y: root.content-y;
         width: parent.width;
         height: parent.height;
-        padding-top: root.safe-top + 8px;
-        padding-bottom: root.safe-bottom + 16px;
-        padding-left: 24px;
-        padding-right: 24px;
+        padding-top: root.safe-top + 6px;
+        padding-bottom: root.safe-bottom + 24px;
+        padding-left: 28px;
+        padding-right: 28px;
         spacing: 16px;
 
-        // Top bar: collapse on the left, then — signed in — the heart, the lyrics and
-        // the queue on the right. The heart is a plain tap: it flips at once locally
-        // and the account confirms it (task 25).
-        HorizontalLayout {
-            spacing: 8px;
-            IconButton {
-                kind: 16;
-                label: Player.close-label;
-                clicked => { Player.close-now(); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            if Player.can-like: IconButton {
-                kind: 22;
-                filled: Player.liked;
-                active: Player.liked;
-                label: Player.liked ? Player.unlike-label : Player.like-label;
-                clicked => { Player.toggle-like(); }
-            }
-            IconButton {
-                kind: 18;
-                label: Player.lyrics-label;
-                clicked => { Player.open-lyrics(); }
-            }
-            IconButton {
-                kind: 9;
-                label: Player.queue-label;
-                clicked => { Player.open-queue(); }
+        // Apple Music's grabber: a small pill that says "pull down". A tap on this strip
+        // closes (handled by the swipe area underneath), and so does a pull anywhere.
+        Rectangle {
+            height: 28px;
+            accessible-role: button;
+            accessible-label: Player.close-label;
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 10px;
+                width: 40px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: Palette.text-primary.with-alpha(0.35);
             }
         }
 
@@ -453,89 +428,134 @@ export component NowPlaying inherits Rectangle {
             }
         }
 
-        // The preset's left-aligned 25 px bold title, with the artist at 75 % alpha.
-        Text {
-            text: Player.title;
-            color: Palette.text-primary;
-            font-size: Typography.now-title;
-            font-weight: 800;
-            horizontal-alignment: left;
-            overflow: elide;
-            wrap: no-wrap;
-        }
-        Text {
-            text: Player.artist;
-            color: Palette.text-primary.with-alpha(0.75);
-            font-size: Typography.callout;
-            font-weight: Typography.callout-weight;
-            horizontal-alignment: left;
-            overflow: elide;
-            wrap: no-wrap;
-        }
-
-        Slider {
-            value: Player.seek;
-            label: Player.seek-label;
-            changed(r) => { Player.seek-to(r); }
-        }
+        // Title and artist on the left (the preset's bold 25 px title), the heart on the
+        // right when signed in. The heart is a plain tap: it flips at once locally and
+        // the account confirms it (task 25).
         HorizontalLayout {
-            Text {
-                text: Player.position-label;
-                color: Palette.text-secondary;
-                font-size: Typography.caption;
-                font-weight: Typography.caption-weight;
+            vertical-stretch: 0;
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: Player.title;
+                    color: Palette.text-primary;
+                    font-size: Typography.now-title;
+                    font-weight: 800;
+                    horizontal-alignment: left;
+                    overflow: elide;
+                    wrap: no-wrap;
+                }
+                Text {
+                    text: Player.artist;
+                    color: Palette.text-primary.with-alpha(0.65);
+                    font-size: Typography.body;
+                    font-weight: 500;
+                    horizontal-alignment: left;
+                    overflow: elide;
+                    wrap: no-wrap;
+                }
             }
-            Rectangle { horizontal-stretch: 1; }
-            Text {
-                text: Player.duration-label;
-                color: Palette.text-secondary;
-                font-size: Typography.caption;
-                font-weight: Typography.caption-weight;
+            if Player.can-like: IconButton {
+                bare: true;
+                cross-axis-self-alignment: center;
+                kind: 22;
+                filled: Player.liked;
+                active: Player.liked;
+                label: Player.liked ? Player.unlike-label : Player.like-label;
+                clicked => { Player.toggle-like(); }
             }
         }
 
-        // Shuffle, previous, play/pause, next, repeat.
+        // Progress: Slider's thin track, with the times under its two ends.
+        VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 4px;
+            Slider {
+                value: Player.seek;
+                label: Player.seek-label;
+                changed(r) => { Player.seek-to(r); }
+            }
+            HorizontalLayout {
+                // Inset to the track's own ends (the slider reserves room for its thumb).
+                padding-left: 12px;
+                padding-right: 12px;
+                Text {
+                    text: Player.position-label;
+                    color: Palette.text-primary.with-alpha(0.55);
+                    font-size: Typography.caption;
+                    font-weight: 600;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: Player.duration-label;
+                    color: Palette.text-primary.with-alpha(0.55);
+                    font-size: Typography.caption;
+                    font-weight: 600;
+                }
+            }
+        }
+
+        // Transport: previous, play/pause, next, all bare glyphs (no discs), large touch
+        // targets and the glyphs scaled up, as Refine and Apple Music draw them.
         HorizontalLayout {
+            vertical-stretch: 0;
             alignment: center;
-            spacing: 16px;
+            spacing: 24px;
             IconButton {
+                bare: true;
+                width: 72px;
+                height: 72px;
+                glyph-scale: 1.5;
+                kind: 12;
+                label: Player.previous-label;
+                clicked => { Player.previous(); }
+            }
+            IconButton {
+                bare: true;
+                width: 88px;
+                height: 88px;
+                glyph-scale: 2.1;
+                kind: Player.playing ? 1 : 0;
+                label: Player.playing ? Player.pause-label : Player.play-label;
+                clicked => { Player.toggle-play(); }
+            }
+            IconButton {
+                bare: true;
+                width: 72px;
+                height: 72px;
+                glyph-scale: 1.5;
+                kind: 2;
+                label: Player.next-label;
+                clicked => { Player.next(); }
+            }
+        }
+
+        // The secondary row: shuffle, lyrics, queue, repeat, evenly spread, bare.
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: space-around;
+            IconButton {
+                bare: true;
                 kind: 13;
                 active: Player.shuffled;
                 label: Player.shuffled ? Player.shuffle-off-label : Player.shuffle-on-label;
                 clicked => { Player.toggle-shuffle(); }
             }
             IconButton {
-                kind: 12;
-                label: Player.previous-label;
-                clicked => { Player.previous(); }
-            }
-            Rectangle {
-                width: 72px; height: 72px;
-                border-radius: 36px;
-                background: big-play.pressed ? Palette.accent-pressed : Palette.accent;
-                accessible-role: button;
-                accessible-label: Player.playing ? Player.pause-label : Player.play-label;
-                transform-scale: big-play.pressed ? 0.92 : 1.0;
-                animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-                animate background { duration: 120ms; }
-                Glyph {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    kind: Player.playing ? 1 : 0;
-                    tint: Palette.background;
-                    transform-scale: root.play-pop ? 0.5 : 1.0;
-                    animate transform-scale { duration: root.play-pop ? 0ms : 300ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
-                }
-                big-play := TouchArea {
-                    clicked => { Player.toggle-play(); }
-                }
+                bare: true;
+                kind: 18;
+                label: Player.lyrics-label;
+                clicked => { Player.open-lyrics(); }
             }
             IconButton {
-                kind: 2;
-                label: Player.next-label;
-                clicked => { Player.next(); }
+                bare: true;
+                kind: 9;
+                label: Player.queue-label;
+                clicked => { Player.open-queue(); }
             }
             IconButton {
+                bare: true;
                 kind: Player.repeat-one ? 15 : 14;
                 active: Player.repeat-on;
                 label: Player.repeat-one ? Player.repeat-one-label : (Player.repeat-on ? Player.repeat-all-label : Player.repeat-off-label);
