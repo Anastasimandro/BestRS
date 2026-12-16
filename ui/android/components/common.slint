@@ -376,22 +376,51 @@ export component IconButton inherits Rectangle {
     in property <bool> active: false;
     // Task 25: pass a two-state glyph (the heart) its filled shape; ignored otherwise.
     in property <bool> filled: false;
+    // Refine's "bare" play button: the glyph alone, no filled disc; the disc only appears
+    // as a quiet fill while pressed. Used by the floating pill.
+    in property <bool> bare: false;
     callback clicked();
 
     width: 48px;
     height: 48px;
     border-radius: 24px;
-    background: root.accent
-        ? (root.highlighted ? Palette.accent-pressed : Palette.accent)
-        : (root.highlighted || touch.pressed ? Palette.separator : Palette.control-fill);
+    background: root.bare
+        ? (root.highlighted || touch.pressed ? Palette.control-fill : transparent)
+        : (root.accent
+            ? (root.highlighted ? Palette.accent-pressed : Palette.accent)
+            : (root.highlighted || touch.pressed ? Palette.separator : Palette.control-fill));
     opacity: root.enabled ? 1.0 : 0.38;
+
+    // Press feedback: the button gives under the finger and springs back.
+    transform-scale: touch.pressed && root.enabled ? 0.9 : 1.0;
+    animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+    // A glyph swap (play/pause, repeat, the heart) pops: the new glyph starts small and
+    // springs to full size. The 16 ms timer lets the small pose draw once first.
+    property <bool> popping: false;
+    changed kind => {
+        root.popping = true;
+    }
+    changed filled => {
+        root.popping = true;
+    }
+    Timer {
+        interval: 16ms;
+        running: root.popping;
+        triggered => {
+            root.popping = false;
+        }
+    }
 
     Glyph {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         kind: root.kind;
         filled: root.filled;
-        tint: root.accent ? Palette.background : (root.active ? Palette.accent : Palette.text-primary);
+        tint: root.accent && !root.bare ? Palette.background : (root.active ? Palette.accent : Palette.text-primary);
+        transform-scale: root.popping ? 0.55 : 1.0;
+        animate transform-scale { duration: root.popping ? 0ms : 280ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        animate tint { duration: 180ms; }
     }
 
     touch := TouchArea {
@@ -423,6 +452,8 @@ export component TextButton inherits Rectangle {
         ? (touch.pressed ? Palette.accent-pressed : Palette.accent)
         : (root.highlighted || touch.pressed ? Palette.control-fill : Palette.surface);
     opacity: root.enabled ? 1.0 : 0.38;
+    transform-scale: touch.pressed && root.enabled ? 0.94 : 1.0;
+    animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
 
     content := HorizontalLayout {
         padding-left: 18px;

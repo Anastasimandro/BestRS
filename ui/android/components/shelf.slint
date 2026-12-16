@@ -13,10 +13,28 @@ import { TextButton } from "common.slint";
 component ShelfCard inherits Rectangle {
     in property <ShelfItem> item;
     in property <bool> marked: false;
+    // The card's place in its shelf: the first few fade and grow in one after another.
+    in property <int> index: 0;
     callback clicked();
 
     width: 142px;
     height: 170px;
+
+    // Entrance: created small and transparent, released one frame later; the first six
+    // cards fade in 45 ms apart (the rest with the sixth, so a long shelf does not keep
+    // animating) while they grow to size; a press squeezes the card.
+    property <bool> ready: false;
+    Timer {
+        interval: 16ms;
+        running: !root.ready;
+        triggered => {
+            root.ready = true;
+        }
+    }
+    opacity: root.ready ? 1.0 : 0.0;
+    transform-scale: !root.ready ? 0.92 : (touch.pressed ? 0.96 : 1.0);
+    animate opacity { duration: 320ms; delay: min(root.index, 6) * 45ms; easing: ease-out; }
+    animate transform-scale { duration: touch.pressed ? 140ms : 420ms; easing: cubic-bezier(0.34, 1.35, 0.64, 1); }
     accessible-role: button;
     accessible-label: root.item.title;
     accessible-description: root.item.subtitle;
@@ -26,8 +44,12 @@ component ShelfCard inherits Rectangle {
         y: 0;
         width: 132px;
         height: 132px;
-        border-radius: Palette.radius-m;
+        // Refine's cards: 10 px artwork corners with a hairline outline (card_look).
+        border-radius: 10px;
         background: Palette.control-fill;
+        border-width: 1px;
+        border-color: Palette.glass-border;
+        clip: true;
 
         Image {
             width: parent.width;
@@ -188,6 +210,7 @@ export component Shelf inherits Rectangle {
                 spacing: 10px;
                 for item[i] in root.items: ShelfCard {
                     item: item;
+                    index: i;
                     marked: root.state == ComponentState.pressed && i == 0;
                     clicked => {
                         root.item-clicked(i);

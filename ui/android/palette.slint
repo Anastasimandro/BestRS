@@ -23,6 +23,20 @@ export global Palette {
     in-out property <length> radius-xl: 24px;
     in-out property <length> spacing-unit: 4px;
 
+    // Refine measures (apple-music-v3 preset): the cover's 20 px corner and the sheet
+    // corner. They do not vary with a theme, so Rust leaves them alone.
+    in-out property <length> radius-cover: 20px;
+    in-out property <length> radius-sheet: 28px;
+
+    // Refine's "liquid glass" surfaces. Slint has no backdrop blur (D6), so glass is a
+    // translucent fill over the artwork plus a hairline edge, both derived from the
+    // theme's own tokens so a theme or mode switch re-tints them with no Rust change.
+    out property <color> glass-fill: surface-elevated.with-alpha(0.85);
+    out property <color> glass-border: text-primary.with-alpha(0.08);
+    out property <color> glass-highlight: text-primary.with-alpha(0.05);
+    // The cover and pill shadows: black in every mode, as the preset's shadows are.
+    in-out property <color> shadow: rgba(0, 0, 0, 0.5);
+
     // Bumped by Rust on every theme change (07 §7.3). A subtree drawn into an
     // offscreen buffer would keep its old colours after a switch, so any
     // `Layer.cache-rendering-hint` must be written as

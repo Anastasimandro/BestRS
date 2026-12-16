@@ -30,6 +30,7 @@ component SheetRow inherits Rectangle {
         height: 100%;
         background: Palette.control-fill;
         opacity: row-touch.pressed ? 1.0 : 0.0;
+        animate opacity { duration: 120ms; }
     }
 
     HorizontalLayout {
@@ -90,11 +91,26 @@ export component Sheet inherits Rectangle {
     callback row-clicked(int);
 
     height: content.preferred-height;
-    background: Palette.surface-elevated;
+    background: Palette.glass-fill;
     border-radius: Palette.radius-xl;
-    opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
+    border-width: 1px;
+    border-color: Palette.glass-border;
+    opacity: root.state == ComponentState.disabled ? 0.38 : (root.ready ? 1.0 : 0.0);
     accessible-role: groupbox;
     accessible-label: root.title;
+
+    // Arrival: a fade with a short rise-in scale, released one frame after creation.
+    property <bool> ready: false;
+    Timer {
+        interval: 16ms;
+        running: !root.ready;
+        triggered => {
+            root.ready = true;
+        }
+    }
+    transform-scale: root.ready ? 1.0 : 0.96;
+    animate opacity { duration: 260ms; easing: ease-out; }
+    animate transform-scale { duration: 380ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
 
     content := VerticalLayout {
         padding-bottom: 12px;

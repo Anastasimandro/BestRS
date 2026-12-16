@@ -33,11 +33,16 @@ component TabButton inherits Rectangle {
         animate opacity { duration: 120ms; }
     }
 
+    // The icon gives under the finger and the selected one sits a touch larger, both on
+    // the springy curve the rest of the Refine motion uses.
     Glyph {
         x: (parent.width - self.width) / 2;
         y: 10px;
         kind: 6 + root.index;
         tint: root.selected ? Palette.accent : Palette.text-secondary;
+        transform-scale: touch.pressed ? 0.84 : (root.selected ? 1.08 : 1.0);
+        animate transform-scale { duration: 260ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        animate tint { duration: 220ms; }
     }
 
     Text {
@@ -51,6 +56,7 @@ component TabButton inherits Rectangle {
         font-weight: Typography.caption-weight;
         horizontal-alignment: center;
         accessible-role: none;
+        animate color { duration: 220ms; }
     }
 
     touch := TouchArea {
@@ -71,9 +77,14 @@ export component TabBar inherits Rectangle {
     callback tab-clicked(int);
 
     height: 56px + root.safe-bottom;
-    background: Palette.background;
+    // Refine glass: the bar is the theme's background at 85 % alpha (the preset's
+    // bar_alpha), so the page's own artwork can show faintly through it.
+    background: Palette.background.with-alpha(0.92);
     opacity: root.state == ComponentState.disabled ? 0.38 : 1.0;
     accessible-role: tab-list;
+
+    // One cell's width, shared by the selection capsule and the cells themselves.
+    property <length> cell: (root.width - root.safe-left - root.safe-right) / 4;
 
     property <bool> pulse: false;
     Timer {
@@ -92,12 +103,25 @@ export component TabBar inherits Rectangle {
         visible: root.state == ComponentState.normal || root.state == ComponentState.pressed;
     }
 
+    // The selection capsule: a glass pill behind the selected icon that glides to the new
+    // tab with a little overshoot, instead of the icon's colour simply switching.
+    Rectangle {
+        x: root.safe-left + root.cell * root.selected + (root.cell - self.width) / 2;
+        y: 6px;
+        width: min(root.cell - 16px, 72px);
+        height: 32px;
+        border-radius: 16px;
+        background: Palette.control-fill;
+        animate x { duration: 420ms; easing: cubic-bezier(0.34, 1.35, 0.64, 1); }
+    }
+
     if root.state == ComponentState.loading: Rectangle {
         y: 0;
         width: 100%;
         height: 2px;
         background: Palette.accent;
         opacity: root.pulse ? 0.4 : 1.0;
+        animate opacity { duration: 450ms; }
     }
 
     if root.state == ComponentState.error: Rectangle {

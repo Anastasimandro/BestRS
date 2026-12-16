@@ -14,6 +14,7 @@ import { Typography } from "theme/typography.slint";
 import { ListView } from "std-widgets.slint";
 import { IconButton, Glyph } from "components/common.slint";
 import { Slider } from "components/slider.slint";
+import { Presence } from "components/motion.slint";
 
 // One song of the queue, in the shape the sheet binds.
 export struct QueueItem {
@@ -214,6 +215,9 @@ component QueueRow inherits Rectangle {
 // track's blur here). The list is virtualised, so a long queue costs a screenful.
 export component QueueSheet inherits Rectangle {
     in property <length> safe-bottom: 0px;
+    // Driven by the Presence around it: false while it waits to enter and while it
+    // leaves, so the scrim fades and the panel slides in from the bottom edge.
+    in property <bool> shown: true;
 
     width: 100%;
     height: 100%;
@@ -225,23 +229,38 @@ export component QueueSheet inherits Rectangle {
         source: Player.background;
         image-fit: cover;
         accessible-role: none;
+        opacity: root.shown ? 1.0 : 0.0;
+        animate opacity { duration: 260ms; easing: ease-out; }
     }
 
     Rectangle {
         x: 0; y: 0;
         width: 100%; height: 100%;
         background: Palette.surface-elevated;
-        opacity: 0.72;
+        opacity: root.shown ? 0.72 : 0.0;
+        animate opacity { duration: 260ms; easing: ease-out; }
+    }
+
+    // Tapping the scrim above the panel closes the sheet, as a sheet is expected to.
+    scrim-touch := TouchArea {
+        x: 0; y: 0;
+        width: 100%;
+        height: parent.height - panel.height;
+        clicked => { Player.close-queue(); }
     }
 
     panel := Rectangle {
         x: 8px;
-        y: parent.height - self.height;
+        y: parent.height - self.height + (root.shown ? 0px : self.height + 24px);
         width: parent.width - 16px;
         height: min(parent.height * 0.78, 560px);
-        border-radius: Palette.radius-l;
-        background: Palette.surface-elevated;
+        // Refine's 20 px panel corner, on the glass fill.
+        border-radius: Palette.radius-cover;
+        background: Palette.glass-fill;
+        border-width: 1px;
+        border-color: Palette.glass-border;
         clip: true;
+        animate y { duration: root.shown ? 420ms : 280ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
         VerticalLayout {
             padding-bottom: root.safe-bottom;
             spacing: 0px;
@@ -324,6 +343,20 @@ export component NowPlaying inherits Rectangle {
     property <length> content-y: root.pulling ? root.drag-y : 0px;
     animate content-y { duration: 220ms; easing: ease-out; }
 
+    // The big play button's glyph pops when the state flips, like the small buttons.
+    in property <bool> is-playing: Player.playing;
+    property <bool> play-pop: false;
+    changed is-playing => {
+        root.play-pop = true;
+    }
+    Timer {
+        interval: 16ms;
+        running: root.play-pop;
+        triggered => {
+            root.play-pop = false;
+        }
+    }
+
     swipe := TouchArea {
         x: 0; y: 0;
         width: 100%; height: 100%;
@@ -401,8 +434,16 @@ export component NowPlaying inherits Rectangle {
                 height: self.width;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                border-radius: Palette.radius-l;
+                // Refine's 20 px cover with its deep soft shadow. Apple Music's signature:
+                // the cover shrinks while paused and springs back to full size on play.
+                border-radius: Palette.radius-cover;
                 background: Palette.control-fill;
+                clip: true;
+                drop-shadow-blur: 44px;
+                drop-shadow-offset-y: 18px;
+                drop-shadow-color: Palette.shadow;
+                transform-scale: Player.playing ? 1.0 : 0.86;
+                animate transform-scale { duration: 480ms; easing: cubic-bezier(0.34, 1.3, 0.64, 1); }
                 Image {
                     width: 100%; height: 100%;
                     source: Player.cover;
@@ -412,21 +453,22 @@ export component NowPlaying inherits Rectangle {
             }
         }
 
+        // The preset's left-aligned 25 px bold title, with the artist at 75 % alpha.
         Text {
             text: Player.title;
             color: Palette.text-primary;
-            font-size: Typography.title;
-            font-weight: Typography.title-weight;
-            horizontal-alignment: center;
+            font-size: Typography.now-title;
+            font-weight: 800;
+            horizontal-alignment: left;
             overflow: elide;
             wrap: no-wrap;
         }
         Text {
             text: Player.artist;
-            color: Palette.text-secondary;
-            font-size: Typography.subhead;
-            font-weight: Typography.subhead-weight;
-            horizontal-alignment: center;
+            color: Palette.text-primary.with-alpha(0.75);
+            font-size: Typography.callout;
+            font-weight: Typography.callout-weight;
+            horizontal-alignment: left;
             overflow: elide;
             wrap: no-wrap;
         }
@@ -473,11 +515,16 @@ export component NowPlaying inherits Rectangle {
                 background: big-play.pressed ? Palette.accent-pressed : Palette.accent;
                 accessible-role: button;
                 accessible-label: Player.playing ? Player.pause-label : Player.play-label;
+                transform-scale: big-play.pressed ? 0.92 : 1.0;
+                animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                animate background { duration: 120ms; }
                 Glyph {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     kind: Player.playing ? 1 : 0;
                     tint: Palette.background;
+                    transform-scale: root.play-pop ? 0.5 : 1.0;
+                    animate transform-scale { duration: root.play-pop ? 0ms : 300ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
                 }
                 big-play := TouchArea {
                     clicked => { Player.toggle-play(); }
@@ -497,8 +544,14 @@ export component NowPlaying inherits Rectangle {
         }
     }
 
-    // The queue sheet over everything, when it is open.
-    if Player.queue-open: QueueSheet {
+    // The queue sheet over everything, when it is open. `Presence` keeps it mounted for
+    // the exit so the panel can slide back down and the scrim fade out.
+    queue-presence := Presence {
+        want: Player.queue-open;
+        exit-duration: 300ms;
+    }
+    if queue-presence.mounted: QueueSheet {
         safe-bottom: root.safe-bottom;
+        shown: queue-presence.shown;
     }
 }

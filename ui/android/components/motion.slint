@@ -1,0 +1,66 @@
+// Motion helpers shared by the shell and the overlays (Refine animation pass).
+//
+// `Presence` mounts a subtree, lets it animate in, and keeps it mounted until its exit
+// animation has played. A plain `if` unmounts on the very frame its condition goes
+// false, so nothing could animate out; this wraps the condition with the delay.
+//
+//   p := Presence { want: Player.now-open; exit-duration: 280ms; }
+//   if p.mounted: Rectangle { y: p.shown ? 0px : parent.height; animate y { ... } }
+//
+// `mounted` is the `if` condition; `shown` is the animation target. A newly mounted
+// subtree is drawn once at `shown == false` (its off-screen pose) and a 16 ms timer then
+// flips `shown`, so the move is a real transition and not a jump.
+
+export component Presence inherits Rectangle {
+    in property <bool> want: false;
+    in property <duration> exit-duration: 260ms;
+    out property <bool> mounted: false;
+    out property <bool> shown: false;
+
+    property <bool> arming: false;
+    property <bool> leaving: false;
+
+    // A zero-size item: it only carries state and timers.
+    width: 0px;
+    height: 0px;
+    accessible-role: none;
+
+    init => {
+        if (root.want) {
+            root.mounted = true;
+            root.shown = true;
+        }
+    }
+
+    changed want => {
+        if (root.want) {
+            root.leaving = false;
+            root.mounted = true;
+            root.arming = !root.shown;
+        } else {
+            root.arming = false;
+            root.shown = false;
+            root.leaving = root.mounted;
+        }
+    }
+
+    Timer {
+        interval: 16ms;
+        running: root.arming;
+        triggered => {
+            root.arming = false;
+            root.shown = true;
+        }
+    }
+
+    Timer {
+        interval: root.exit-duration;
+        running: root.leaving;
+        triggered => {
+            root.leaving = false;
+            if (!root.want) {
+                root.mounted = false;
+            }
+        }
+    }
+}

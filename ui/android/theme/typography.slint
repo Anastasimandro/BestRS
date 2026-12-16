@@ -26,14 +26,19 @@ export global Typography {
     out property <int> title-weight: 600;
     out property <length> section-header: 20px * font-scale;
     out property <int> section-header-weight: 800;
+    // Refine's "all_bold": the preset sets every label heavier than the system default, so
+    // the body roles take SemiBold and the small roles Medium. Lyrics and the large roles
+    // keep their own weights.
     out property <length> body: 17px * font-scale;
-    out property <int> body-weight: 400;
+    out property <int> body-weight: 600;
     out property <length> callout: 16px * font-scale;
-    out property <int> callout-weight: 400;
+    out property <int> callout-weight: 600;
     out property <length> subhead: 15px * font-scale;
-    out property <int> subhead-weight: 400;
+    out property <int> subhead-weight: 600;
     out property <length> footnote: 13px * font-scale;
-    out property <int> footnote-weight: 400;
+    out property <int> footnote-weight: 500;
     out property <length> caption: 11px * font-scale;
-    out property <int> caption-weight: 400;
+    out property <int> caption-weight: 500;
+    // The Now Playing title (the preset's 25 px, bold).
+    out property <length> now-title: 25px * font-scale;
 }

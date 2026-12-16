@@ -2,6 +2,7 @@ import { Palette } from "palette.slint";
 import { Nav, TabRootPlaceholder, PushedPagePlaceholder } from "nav.slint";
 import { TabBar } from "components/tab-bar.slint";
 import { MiniPlayer } from "components/mini-player.slint";
+import { Presence } from "components/motion.slint";
 import { Player, NowPlaying } from "player.slint";
 import { Lyrics, LyricsScreen } from "lyrics.slint";
 import { ComponentGallery } from "components/gallery.slint";
@@ -84,6 +85,29 @@ export component Shell inherits FocusScope {
     // content was the Search box, focus died with it and Back stopped reaching this scope
     // (the activity then finished instead of popping the page). Take focus back whenever
     // the stack changes; the pushed pages have no focusable editor of their own.
+    // Page and tab transitions (Refine motion pass). The content layer below sits at an
+    // "enter" pose for one frame after the page or tab changes, then eases to rest: a push
+    // slides in from the right, a pop from the left, a tab switch rises and fades in.
+    // `entering` is a binding over the navigation state and what the shell last settled
+    // on, so it flips in the same evaluation as the page itself (no frame of the new page
+    // at rest); the 16 ms timer then records the new state, and the pose animates away.
+    // The pose's animation duration is 0 ms while `entering`, so the content jumps to the
+    // pose and glides back instead of gliding to it.
+    property <int> nav-depth: Nav.stack-depth;
+    property <int> nav-tab: Nav.current-tab;
+    property <int> seen-depth: 0;
+    property <int> seen-tab: 0;
+    property <bool> entering: root.nav-depth != root.seen-depth || root.nav-tab != root.seen-tab;
+    property <length> enter-x: root.nav-depth > root.seen-depth ? 40px : (root.nav-depth < root.seen-depth ? -20px : 0px);
+    property <length> enter-y: root.nav-depth == root.seen-depth && root.nav-tab != root.seen-tab ? 14px : 0px;
+    enter-timer := Timer {
+        interval: 16ms;
+        running: root.entering;
+        triggered => {
+            root.seen-depth = root.nav-depth;
+            root.seen-tab = root.nav-tab;
+        }
+    }
     in property <int> page-depth: Nav.stack-depth;
     changed page-depth => {
         root.focus();
@@ -164,6 +188,16 @@ export component Shell inherits FocusScope {
             vertical-stretch: 1;
             min-height: 0;
             clip: true;
+
+            page-layer := Rectangle {
+                x: root.entering ? root.enter-x : 0px;
+                y: root.entering ? root.enter-y : 0px;
+                width: parent.width;
+                height: parent.height;
+                opacity: root.entering ? 0.0 : 1.0;
+                animate x { duration: root.entering ? 0ms : 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                animate y { duration: root.entering ? 0ms : 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                animate opacity { duration: root.entering ? 0ms : 260ms; easing: ease-out; }
 
             VerticalLayout {
                 padding-left: root.safe-left;
@@ -266,15 +300,16 @@ export component Shell inherits FocusScope {
                     safe-top: root.safe-top;
                 }
             }
+            }
         }
 
-        // The mini player's 68 dp band is reserved here, above the tab bar, so the
+        // The mini player's 72 dp band is reserved here, above the tab bar, so the
         // content is laid out to end above the floating pill. The pill itself is a
         // shell-level overlay (below, after the content) so a tap always reaches it even
         // where a page's scrolling list draws under it — a slot inside this layout did
         // receive drawing on top but lost the hit-test to the list underneath on device.
         if Player.has-queue: Rectangle {
-            height: 68px;
+            height: 72px;
             accessible-role: none;
         }
 
@@ -291,13 +326,14 @@ export component Shell inherits FocusScope {
     }
 
     // The floating mini player (task 20): a shell-level overlay, declared after the content
-    // and the tab bar so it is the topmost hit target wherever it is drawn (see the 68 dp
+    // and the tab bar so it is the topmost hit target wherever it is drawn (see the 72 dp
     // spacer above). It sits in that band, 8 dp above the tab bar (56 + safe-bottom).
     if Player.has-queue: MiniPlayer {
         x: root.safe-left + Palette.spacing-unit * 3;
         width: parent.width - root.safe-left - root.safe-right - 2 * Palette.spacing-unit * 3;
-        height: 56px;
-        y: root.height - root.safe-bottom - 120px;
+        // The preset's 60 px bar, 8 dp above the tab bar (56 + safe-bottom).
+        height: 60px;
+        y: root.height - root.safe-bottom - 124px;
         state: ComponentState.normal;
         artwork: Player.artwork;
         title: Player.title;
@@ -306,6 +342,7 @@ export component Shell inherits FocusScope {
         play-label: Player.play-label;
         pause-label: Player.pause-label;
         next-label: Player.next-label;
+        progress: Player.seek;
         open => { Player.open-now(); }
         toggle-play => { Player.toggle-play(); }
         next => { Player.next(); }
@@ -314,27 +351,61 @@ export component Shell inherits FocusScope {
     // Now Playing (task 20): a full-screen overlay above the tabs, drawn last so it sits
     // over everything. It is not a page of a tab's stack — it belongs to the player, not
     // to a tab — and Rust keeps the flag so a track change cannot leave it stranded.
-    if Player.now-open: NowPlaying {
+    //
+    // Refine motion: it rises from the bottom edge like a sheet (rounded top corners that
+    // square off as it lands) and slides back down on close. `Presence` keeps it mounted
+    // for the exit; `Player.now-open` stays the single source of truth for Back handling.
+    now-presence := Presence {
+        want: Player.now-open;
+        exit-duration: 300ms;
+    }
+    if now-presence.mounted: Rectangle {
         x: 0;
-        y: 0;
+        y: now-presence.shown ? 0px : parent.height;
         width: parent.width;
         height: parent.height;
-        safe-top: root.safe-top;
-        safe-bottom: root.safe-bottom;
+        clip: true;
+        border-radius: now-presence.shown ? 0px : Palette.radius-sheet;
+        animate y { duration: now-presence.shown ? 420ms : 300ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+        animate border-radius { duration: 300ms; easing: ease-out; }
+
+        NowPlaying {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            safe-top: root.safe-top;
+            safe-bottom: root.safe-bottom;
+        }
     }
 
     // Task 21: the lyrics screen, above Now Playing, drawn last so it is on top of it.
     // It reuses the track's precomputed blur as its backdrop (07 §3.4) and takes the
-    // insets, like the rest of the shell (10 §9).
-    if Lyrics.open: LyricsScreen {
+    // insets, like the rest of the shell (10 §9). Refine motion: it fades in while rising
+    // a short way, and the reverse on close.
+    lyrics-presence := Presence {
+        want: Lyrics.open;
+        exit-duration: 260ms;
+    }
+    if lyrics-presence.mounted: Rectangle {
         x: 0;
-        y: 0;
+        y: lyrics-presence.shown ? 0px : 56px;
         width: parent.width;
         height: parent.height;
-        safe-top: root.safe-top;
-        safe-bottom: root.safe-bottom;
-        safe-left: root.safe-left;
-        safe-right: root.safe-right;
-        backdrop: Player.background;
+        opacity: lyrics-presence.shown ? 1.0 : 0.0;
+        animate y { duration: lyrics-presence.shown ? 380ms : 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        animate opacity { duration: lyrics-presence.shown ? 300ms : 220ms; easing: ease-out; }
+
+        LyricsScreen {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            safe-top: root.safe-top;
+            safe-bottom: root.safe-bottom;
+            safe-left: root.safe-left;
+            safe-right: root.safe-right;
+            backdrop: Player.background;
+        }
     }
 }
