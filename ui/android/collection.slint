@@ -104,7 +104,7 @@ export global Artist {
 
 export component CollectionPage inherits Rectangle {
     in property <length> safe-top: 0px;
-    background: Palette.background;
+    background: transparent;
     accessible-role: none;
 
     property <bool> empty: Collection.rows.length == 0;
@@ -144,9 +144,10 @@ export component CollectionPage inherits Rectangle {
         spacing: Palette.spacing-unit * 2;
 
         CollapsingHeader {
-            collapse: min(1.0, root.scroll-amount / 120px);
+            collapse: min(1.0, root.scroll-amount / 240px);
             state: Collection.loading && root.empty ? ComponentState.loading : ComponentState.normal;
             artwork: Collection.artwork;
+            kind-label: Collection.kind-label;
             title: Collection.title;
             subtitle: Collection.subtitle;
             play-label: Collection.play-label;
@@ -173,15 +174,6 @@ export component CollectionPage inherits Rectangle {
             font-size: Typography.footnote;
             font-weight: Typography.footnote-weight;
             wrap: word-wrap;
-        }
-
-        // The kind ("Album", "Playlist") above the description, in the small caption role
-        // the desktop uses for it.
-        if Collection.kind-label != "": Text {
-            text: Collection.kind-label;
-            color: Palette.text-secondary;
-            font-size: Typography.caption;
-            font-weight: 600;
         }
 
         if Collection.description != "": Text {
@@ -257,7 +249,7 @@ export component CollectionPage inherits Rectangle {
 
 export component ArtistPage inherits Rectangle {
     in property <length> safe-top: 0px;
-    background: Palette.background;
+    background: transparent;
     accessible-role: none;
 
     property <bool> empty: Artist.rows.length == 0 && Artist.albums.length == 0

@@ -17,10 +17,16 @@ export component TrackRow inherits Rectangle {
     in property <string> artist;
     in property <string> duration;
     in property <string> menu-label;
+    // The row of the song that is playing: the desktop's 12 % white fill and an accent
+    // title. Rust sets it where it knows the playing id; it is off everywhere else.
+    in property <bool> playing: false;
     callback clicked();
     callback menu-clicked();
 
-    height: 64px;
+    // The desktop row is 56 with a 40 px thumbnail; on a phone it is 60 with 44, so the
+    // whole row stays a comfortable thumb target. No separators: the hover/press fill is
+    // the only chrome, as on desktop.
+    height: 60px;
     accessible-role: button;
     accessible-label: root.title;
     accessible-description: root.artist;
@@ -35,15 +41,18 @@ export component TrackRow inherits Rectangle {
         }
     }
 
-    // The pressed state is the row's own touch, or the gallery asking for it.
+    // The fill: pressed is 10 % white, the playing row 12 % (the desktop's alpha ladder).
     Rectangle {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        background: Palette.control-fill;
-        opacity: root.state == ComponentState.pressed || row-touch.pressed ? 1.0 : 0.0;
-        animate opacity { duration: 120ms; }
+        // Extends 8 px past the row each side so the text lines up with the section
+        // title above while the fill still reads as a rounded highlight.
+        x: -8px;
+        y: 2px;
+        width: parent.width + 16px;
+        height: parent.height - 4px;
+        border-radius: 10px;
+        background: Palette.text-primary.with-alpha(root.playing ? 0.12 : 0.10);
+        opacity: root.state == ComponentState.pressed || row-touch.pressed ? 1.0 : (root.playing ? 1.0 : 0.0);
+        animate opacity { duration: 100ms; easing: ease-out; }
     }
 
     // A failed row keeps its content but marks the failure with the theme's attention
@@ -56,19 +65,24 @@ export component TrackRow inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 4px;
-        spacing: 12px;
+        padding-left: 0px;
+        padding-right: 0px;
+        spacing: 14px;
 
         Rectangle {
-            width: 48px;
-            height: 48px;
-            border-radius: Palette.radius-m;
+            width: 44px;
+            height: 44px;
+            cross-axis-self-alignment: center;
+            // The desktop thumbnail: radius 10, clipped, with a hairline outline.
+            border-radius: 10px;
             background: Palette.control-fill;
+            border-width: 1px;
+            border-color: Palette.glass-border;
+            clip: true;
 
             Image {
-                width: 48px;
-                height: 48px;
+                width: 44px;
+                height: 44px;
                 source: root.artwork;
                 image-fit: cover;
                 accessible-role: none;
@@ -76,15 +90,15 @@ export component TrackRow inherits Rectangle {
         }
 
         VerticalLayout {
-            vertical-stretch: 1;
+            horizontal-stretch: 1;
             alignment: center;
             spacing: 2px;
 
             Text {
                 text: root.title;
-                color: Palette.text-primary;
-                font-size: Typography.body;
-                font-weight: Typography.body-weight;
+                color: root.playing ? Palette.accent : Palette.text-primary;
+                font-size: 15px * Typography.font-scale;
+                font-weight: 700;
                 overflow: elide;
                 wrap: no-wrap;
             }
@@ -93,7 +107,7 @@ export component TrackRow inherits Rectangle {
                 text: root.artist;
                 color: Palette.text-secondary;
                 font-size: Typography.footnote;
-                font-weight: Typography.footnote-weight;
+                font-weight: 500;
                 overflow: elide;
                 wrap: no-wrap;
             }
@@ -104,16 +118,23 @@ export component TrackRow inherits Rectangle {
             cross-axis-self-alignment: center;
         }
 
+        // The duration sits in a fixed, right-aligned column so every row's time lines
+        // up, as the desktop's duration column does.
         Text {
+            width: 42px;
             text: root.duration;
             color: Palette.text-secondary;
             font-size: Typography.footnote;
-            font-weight: Typography.footnote-weight;
+            font-weight: 500;
+            horizontal-alignment: right;
             vertical-alignment: center;
             visible: root.state != ComponentState.loading;
         }
 
         IconButton {
+            width: 40px;
+            height: 40px;
+            cross-axis-self-alignment: center;
             kind: 3;
             label: root.menu-label;
             enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
@@ -123,5 +144,4 @@ export component TrackRow inherits Rectangle {
             }
         }
     }
-
-    }
+}

@@ -3,6 +3,7 @@
 // Everything here reads Palette; there is no colour literal in this file (07 §7.4).
 
 import { Palette } from "../palette.slint";
+import { Typography } from "../theme/typography.slint";
 import { ComponentState } from "types.slint";
 
 // A 24 × 24 glyph drawn from Rectangles and Paths, so the app ships no icon font and no
@@ -395,7 +396,7 @@ export component IconButton inherits Rectangle {
 
     // Press feedback: the button gives under the finger and springs back.
     transform-scale: touch.pressed && root.enabled ? 0.9 : 1.0;
-    animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    animate transform-scale { duration: 160ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
 
     // A glyph swap (play/pause, repeat, the heart) pops: the new glyph starts small and
     // springs to full size. The 16 ms timer lets the small pose draw once first.
@@ -421,7 +422,7 @@ export component IconButton inherits Rectangle {
         filled: root.filled;
         tint: root.accent && !root.bare ? Palette.background : (root.active ? Palette.accent : Palette.text-primary);
         transform-scale: root.popping ? 0.55 * root.glyph-scale : root.glyph-scale;
-        animate transform-scale { duration: root.popping ? 0ms : 280ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        animate transform-scale { duration: root.popping ? 0ms : 280ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
         animate tint { duration: 180ms; }
     }
 
@@ -447,15 +448,18 @@ export component TextButton inherits Rectangle {
     in property <bool> highlighted: false;
     callback clicked();
 
+    // The desktop pill button: fully round, bold label. `accent` is the primary pill (the
+    // text colour with dark text, as Play is on desktop, not the accent colour);
+    // otherwise a ghost pill of 10 % white (18 % pressed).
     width: content.preferred-width;
-    height: 48px;
-    border-radius: 24px;
+    height: 44px;
+    border-radius: self.height / 2;
     background: root.accent
-        ? (touch.pressed ? Palette.accent-pressed : Palette.accent)
-        : (root.highlighted || touch.pressed ? Palette.control-fill : Palette.surface);
+        ? (touch.pressed ? Palette.text-primary.with-alpha(0.85) : Palette.text-primary)
+        : Palette.text-primary.with-alpha(root.highlighted || touch.pressed ? 0.18 : 0.10);
     opacity: root.enabled ? 1.0 : 0.38;
-    transform-scale: touch.pressed && root.enabled ? 0.94 : 1.0;
-    animate transform-scale { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    transform-scale: touch.pressed && root.enabled ? 0.97 : 1.0;
+    animate transform-scale { duration: 160ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
 
     content := HorizontalLayout {
         padding-left: 18px;
@@ -465,8 +469,8 @@ export component TextButton inherits Rectangle {
         Text {
             text: root.label;
             color: root.accent ? Palette.background : Palette.text-primary;
-            font-size: 15px;
-            font-weight: 600;
+            font-size: 15px * Typography.font-scale;
+            font-weight: 700;
             vertical-alignment: center;
         }
     }
@@ -481,7 +485,7 @@ export component TextButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
-    animate background { duration: 120ms; }
+    animate background { duration: 100ms; }
 }
 
 // The loading/error mark shared by the compact components: a dot that pulses while the

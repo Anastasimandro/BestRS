@@ -93,7 +93,7 @@ export component HomePage inherits Rectangle {
     property <length> pull-offset: root.refreshing ? 56px : (root.pull > 0px ? min(root.pull, 96px) : 0px);
     property <bool> pulse: false;
 
-    background: Palette.background;
+    background: transparent;
     accessible-role: none;
 
     Timer {
@@ -353,7 +353,7 @@ export component TrackListPage inherits Rectangle {
     in property <length> safe-top: 0px;
     in property <string> title;
     in property <string> menu-label;
-    background: Palette.background;
+    background: transparent;
     accessible-role: none;
 
     VerticalLayout {

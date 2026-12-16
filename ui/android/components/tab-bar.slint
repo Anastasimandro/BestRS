@@ -40,8 +40,8 @@ component TabButton inherits Rectangle {
         y: 10px;
         kind: 6 + root.index;
         tint: root.selected ? Palette.accent : Palette.text-secondary;
-        transform-scale: touch.pressed ? 0.84 : (root.selected ? 1.08 : 1.0);
-        animate transform-scale { duration: 260ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        transform-scale: touch.pressed ? 0.9 : 1.0;
+        animate transform-scale { duration: 260ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
         animate tint { duration: 220ms; }
     }
 
@@ -112,7 +112,7 @@ export component TabBar inherits Rectangle {
         height: 32px;
         border-radius: 16px;
         background: Palette.control-fill;
-        animate x { duration: 420ms; easing: cubic-bezier(0.34, 1.35, 0.64, 1); }
+        animate x { duration: 420ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
     }
 
     if root.state == ComponentState.loading: Rectangle {

@@ -98,8 +98,8 @@ export component Shell inherits FocusScope {
     property <int> seen-depth: 0;
     property <int> seen-tab: 0;
     property <bool> entering: root.nav-depth != root.seen-depth || root.nav-tab != root.seen-tab;
-    property <length> enter-x: root.nav-depth > root.seen-depth ? 40px : (root.nav-depth < root.seen-depth ? -20px : 0px);
-    property <length> enter-y: root.nav-depth == root.seen-depth && root.nav-tab != root.seen-tab ? 14px : 0px;
+    property <length> enter-x: 0px;
+    property <length> enter-y: 18px;
     enter-timer := Timer {
         interval: 16ms;
         running: root.entering;
@@ -189,15 +189,41 @@ export component Shell inherits FocusScope {
             min-height: 0;
             clip: true;
 
+            // Refine's page backdrop: the playing track's own blurred cover, dimmed, behind
+            // every page, under a vertical wash of the theme background (12 % at the top
+            // to 55 % at the foot, the preset's `bg_gradient`). The pages themselves are
+            // transparent; with nothing playing this is just the plain background.
+            Rectangle {
+                x: 0; y: 0;
+                width: parent.width;
+                height: parent.height;
+                background: Palette.background;
+                Image {
+                    x: 0; y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    source: Player.background;
+                    image-fit: cover;
+                    opacity: 0.45;
+                    accessible-role: none;
+                }
+                Rectangle {
+                    x: 0; y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    background: @linear-gradient(180deg, Palette.background.with-alpha(0.12) 0%, Palette.background.with-alpha(0.55) 100%);
+                }
+            }
+
             page-layer := Rectangle {
                 x: root.entering ? root.enter-x : 0px;
                 y: root.entering ? root.enter-y : 0px;
                 width: parent.width;
                 height: parent.height;
-                opacity: root.entering ? 0.0 : 1.0;
-                animate x { duration: root.entering ? 0ms : 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-                animate y { duration: root.entering ? 0ms : 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-                animate opacity { duration: root.entering ? 0ms : 260ms; easing: ease-out; }
+                opacity: root.entering ? 0.15 : 1.0;
+                animate x { duration: root.entering ? 0ms : 320ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
+                animate y { duration: root.entering ? 0ms : 320ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
+                animate opacity { duration: root.entering ? 0ms : 320ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
 
             VerticalLayout {
                 padding-left: root.safe-left;
@@ -393,7 +419,7 @@ export component Shell inherits FocusScope {
         width: parent.width;
         height: parent.height;
         opacity: lyrics-presence.shown ? 1.0 : 0.0;
-        animate y { duration: lyrics-presence.shown ? 380ms : 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        animate y { duration: lyrics-presence.shown ? 380ms : 260ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
         animate opacity { duration: lyrics-presence.shown ? 300ms : 220ms; easing: ease-out; }
 
         LyricsScreen {
