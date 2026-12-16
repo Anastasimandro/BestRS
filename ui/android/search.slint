@@ -291,6 +291,85 @@ component HitRow inherits Rectangle {
     }
 }
 
+// The desktop's "top result" card: a glass tile with the cover, a bold title and
+// subtitle, and a round white play button in the corner.
+component TopResultCard inherits Rectangle {
+    in property <ShelfItem> item;
+    callback clicked();
+
+    height: 128px;
+    border-radius: 14px;
+    background: Palette.text-primary.with-alpha(touch.pressed ? 0.12 : 0.07);
+    animate background { duration: 100ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.item.title;
+    accessible-description: root.item.subtitle;
+
+    Rectangle {
+        x: 16px;
+        y: 16px;
+        width: 96px;
+        height: 96px;
+        border-radius: 8px;
+        background: Palette.control-fill;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.artwork;
+            image-fit: cover;
+            accessible-role: none;
+        }
+    }
+
+    VerticalLayout {
+        x: 128px;
+        y: 20px;
+        width: root.width - 128px - 16px;
+        height: 52px;
+        alignment: start;
+        spacing: 4px;
+        Text {
+            text: root.item.title;
+            color: Palette.text-primary;
+            font-size: 22px * Typography.font-scale;
+            font-weight: 800;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+        Text {
+            text: root.item.subtitle;
+            color: Palette.text-secondary;
+            font-size: Typography.footnote;
+            font-weight: 500;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+    }
+
+    // The play circle: white with a dark glyph, 44 dp.
+    Rectangle {
+        x: root.width - 44px - 16px;
+        y: root.height - 44px - 14px;
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        background: Palette.text-primary;
+        Glyph {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            kind: 0;
+            tint: Palette.background;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export component SearchPage inherits Rectangle {
     in property <length> safe-top: 0px;
     background: transparent;
@@ -471,13 +550,19 @@ export component SearchPage inherits Rectangle {
                         wrap: word-wrap;
                     }
 
-                    if Search.top-items.length > 0: Shelf {
-                        title: Search.top-label;
-                        show-see-all: false;
-                        error-label: Search.empty-label;
-                        items: Search.top-items;
-                        item-clicked(idx) => {
-                            Search.top-clicked();
+                    if Search.top-items.length > 0: VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: Search.top-label;
+                            color: Palette.text-primary;
+                            font-size: 24px * Typography.font-scale;
+                            font-weight: 800;
+                        }
+                        TopResultCard {
+                            item: Search.top-items[0];
+                            clicked => {
+                                Search.top-clicked();
+                            }
                         }
                     }
 
