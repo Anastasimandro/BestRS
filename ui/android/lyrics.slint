@@ -105,7 +105,7 @@ component LyricWordToken inherits Rectangle {
         text: root.word.text;
         color: root.background-vocal ? Palette.text-tertiary : root.unlit;
         font-size: root.size;
-        font-weight: 400;
+        font-weight: 800;
         wrap: no-wrap;
     }
     Text {
@@ -132,11 +132,16 @@ component LyricLineDelegate inherits Rectangle {
     clip: true;
     accessible-role: none;
 
-    property <int> distance: abs(root.index - Lyrics.active);
-    property <float> level: Lyrics.active < 0 ? 0.45 : root.distance == 0 ? 1.0 : root.distance == 1 ? 0.85 : root.distance == 2 ? 0.66 : root.distance == 3 ? 0.5 : root.distance == 4 ? 0.36 : 0.2;
+    // Refine's ladder (the preset's `past`/`upcoming` tables read by the desktop karaoke):
+    // the line being sung is fully lit; lines already sung fade out to nothing (0.9 s,
+    // `past_opacity_transition`) unless the reader is scrolling, and the lines to come stay
+    // at the preset's `dim_alpha` 0.2. The desktop blurs them by 2 → 9.5 px with distance;
+    // Slint cannot blur text, so the distance steps the alpha down instead.
+    in property <bool> reading: false;
+    property <int> ahead: Lyrics.active < 0 ? root.index + 1 : root.index - Lyrics.active;
+    property <float> level: root.ahead == 0 ? 1.0 : (root.ahead < 0 ? (root.reading ? 0.2 : 0.0) : 0.2 * max(0.4, 1.0 - 0.1 * (root.ahead - 1)));
     opacity: root.level;
-    // The 0.4 s Refine line fade (07 §11.2), not the original 1.2 s.
-    animate opacity { duration: 400ms; easing: ease-in-out; }
+    animate opacity { duration: root.ahead < 0 ? 900ms : 400ms; easing: ease-in-out; }
 
     // Tapping a line seeks to it, which is the one gesture the desktop's lyrics also has.
     // The highlight says the press landed before the seek moves the song (polish: an
@@ -182,7 +187,7 @@ component LyricLineDelegate inherits Rectangle {
         for word in root.line.words: LyricWordToken {
             word: word;
             size: root.size;
-            unlit: Palette.text-secondary;
+            unlit: Palette.text-primary.with-alpha(0.2);
             lit: Palette.text-primary;
             background-vocal: word.bg;
         }
@@ -205,7 +210,7 @@ component LyricLineDelegate inherits Rectangle {
             text: root.line.text;
             color: Palette.text-primary;
             font-size: root.size;
-            font-weight: root.index == Lyrics.active ? 800 : 400;
+            font-weight: 800;
             wrap: word-wrap;
             line-height-factor: 0.95;
         }
@@ -468,6 +473,7 @@ export component LyricsScreen inherits Rectangle {
                     width: parent.width;
                     line: line;
                     index: i;
+                    reading: root.reading;
                     size: root.lyric-size;
                     row-height: root.row-height;
                 }
