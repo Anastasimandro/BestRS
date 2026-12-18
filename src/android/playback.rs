@@ -444,7 +444,7 @@ impl Playback {
             .map(|(i, t)| QueueItemView {
                 title: t.title.clone(),
                 artist: t.artist_line(),
-                artwork: crate::model::pick(&t.thumbs, crate::android::images::dp(48)).map(|url| crate::model::sized(url, crate::android::images::dp(48))),
+                artwork: crate::model::pick(&t.thumbs, crate::android_images::dp(48)).map(|url| crate::model::sized(url, crate::android_images::dp(48))),
                 current: Some(i) == current,
             })
             .collect()
