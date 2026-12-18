@@ -23,6 +23,13 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # C++ crates (openh264-sys2) link the C++ runtime by cc-rs's default on Android,
+      # c++_shared, which the APK does not ship: dlopen fails with "libc++_shared.so not
+      # found". Static, like the rest of the library. Per target, so host build scripts
+      # are untouched.
+      CXXSTDLIB_aarch64_linux_android: c++_static
+      CXXSTDLIB_x86_64_linux_android: c++_static
     steps:
       - uses: actions/checkout@v5
 
@@ -115,6 +122,16 @@ jobs:
           # resolve the post-26 APIs it guards with SDK_INT checks.
           export ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
           cargo ndk --platform 26 -t arm64-v8a -t x86_64 -o app/src/main/jniLibs build --lib --locked
+
+      - name: No shared C++ runtime needed
+        run: |
+          readelf="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for so in android/app/src/main/jniLibs/*/libbestrs_android.so; do
+            echo "== $so"; "$readelf" -d "$so" | grep NEEDED
+            if "$readelf" -d "$so" | grep -q 'libc++_shared'; then
+              echo "::error::$so needs libc++_shared.so, which the APK does not ship"; exit 1
+            fi
+          done
 
       - name: Debug APK
         working-directory: android
