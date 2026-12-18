@@ -17,6 +17,7 @@ import { ShelfItem, RowItem } from "components/types.slint";
 import { Chip } from "components/chip.slint";
 import { Shelf } from "components/shelf.slint";
 import { TrackRow } from "components/track-row.slint";
+import { Player } from "player.slint";
 import { TextButton } from "components/common.slint";
 
 // A titled Home section: a horizontal card shelf or a list of song rows.
@@ -221,6 +222,8 @@ export component HomePage inherits Rectangle {
                         font-weight: Typography.section-header-weight;
                     }
                     for row[j] in shelf.rows: TrackRow {
+                        // The song on Now Playing gets the desktop's playing-row fill and accent title.
+                        playing: Player.has-queue && Player.title == row.title && Player.artist == row.artist;
                         title: row.title;
                         artist: row.artist;
                         duration: row.duration;
@@ -377,6 +380,8 @@ export component TrackListPage inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 for row[i] in Home.list-rows: TrackRow {
+                    // The song on Now Playing gets the desktop's playing-row fill and accent title.
+                    playing: Player.has-queue && Player.title == row.title && Player.artist == row.artist;
                     // A ListView delegate is not stretched to the list width by itself.
                     width: parent.width;
                     title: row.title;

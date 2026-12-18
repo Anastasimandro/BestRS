@@ -117,9 +117,26 @@ export component MiniPlayer inherits Rectangle {
     }
 
     open-touch := TouchArea {
+        // A tap opens Now Playing, and so does dragging the bar up (the desktop's bar_swipe).
+        property <length> start-y;
+        property <bool> swiped: false;
         enabled: root.state != ComponentState.disabled && root.state != ComponentState.loading;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                self.start-y = self.mouse-y;
+                self.swiped = false;
+            }
+        }
+        moved => {
+            if !self.swiped && self.start-y - self.mouse-y > 24px {
+                self.swiped = true;
+                root.open();
+            }
+        }
         clicked => {
-            root.open();
+            if !self.swiped {
+                root.open();
+            }
         }
     }
 

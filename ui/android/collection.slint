@@ -16,6 +16,7 @@ import { ListView } from "std-widgets.slint";
 import { ShelfItem, RowItem, ComponentState } from "components/types.slint";
 import { Shelf } from "components/shelf.slint";
 import { TrackRow } from "components/track-row.slint";
+import { Player } from "player.slint";
 import { CollapsingHeader } from "components/collapsing-header.slint";
 import { TextButton } from "components/common.slint";
 
@@ -232,6 +233,8 @@ export component CollectionPage inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 for row[i] in Collection.rows: TrackRow {
+                    // The song on Now Playing gets the desktop's playing-row fill and accent title.
+                    playing: Player.has-queue && Player.title == row.title && Player.artist == row.artist;
                     width: parent.width;
                     title: row.title;
                     artist: row.artist;
@@ -382,6 +385,8 @@ export component ArtistPage inherits Rectangle {
                     font-weight: Typography.section-header-weight;
                 }
                 for row[j] in Artist.rows: TrackRow {
+                    // The song on Now Playing gets the desktop's playing-row fill and accent title.
+                    playing: Player.has-queue && Player.title == row.title && Player.artist == row.artist;
                     title: row.title;
                     artist: row.artist;
                     duration: row.duration;

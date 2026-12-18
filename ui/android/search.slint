@@ -15,6 +15,7 @@ import { ShelfItem, RowItem } from "components/types.slint";
 import { Chip } from "components/chip.slint";
 import { Shelf } from "components/shelf.slint";
 import { TrackRow } from "components/track-row.slint";
+import { Player } from "player.slint";
 
 // One suggestion row. `removable` marks a past search of the signed-in account: the
 // delete button reports the row by index, so the token that removes it never leaves Rust.
@@ -575,6 +576,8 @@ export component SearchPage inherits Rectangle {
                             font-weight: Typography.section-header-weight;
                         }
                         for row[i] in Search.songs: TrackRow {
+                            // The song on Now Playing gets the desktop's playing-row fill and accent title.
+                            playing: Player.has-queue && Player.title == row.title && Player.artist == row.artist;
                             title: row.title;
                             artist: row.artist;
                             duration: row.duration;
@@ -615,6 +618,8 @@ export component SearchPage inherits Rectangle {
                             font-weight: Typography.section-header-weight;
                         }
                         for row[i] in Search.videos: TrackRow {
+                            // The song on Now Playing gets the desktop's playing-row fill and accent title.
+                            playing: Player.has-queue && Player.title == row.title && Player.artist == row.artist;
                             title: row.title;
                             artist: row.artist;
                             duration: row.duration;
@@ -655,6 +660,8 @@ export component SearchPage inherits Rectangle {
                             font-weight: Typography.section-header-weight;
                         }
                         for row[i] in Search.episodes: TrackRow {
+                            // The song on Now Playing gets the desktop's playing-row fill and accent title.
+                            playing: Player.has-queue && Player.title == row.title && Player.artist == row.artist;
                             title: row.title;
                             artist: row.artist;
                             duration: row.duration;

@@ -14,6 +14,7 @@ import { Typography } from "theme/typography.slint";
 import { ListView } from "std-widgets.slint";
 import { RowItem, DownloadRunItem } from "components/types.slint";
 import { TrackRow } from "components/track-row.slint";
+import { Player } from "player.slint";
 import { DownloadRun } from "components/download-run.slint";
 import { DownloadRow } from "components/download-row.slint";
 import { Chip } from "components/chip.slint";
@@ -520,6 +521,8 @@ export component LibraryPage inherits Rectangle {
                         width: parent.width;
                         height: parent.height;
                         for row[i] in Library.rows: TrackRow {
+                            // The song on Now Playing gets the desktop's playing-row fill and accent title.
+                            playing: Player.has-queue && Player.title == row.title && Player.artist == row.artist;
                             width: parent.width;
                             title: row.title;
                             artist: row.artist;
