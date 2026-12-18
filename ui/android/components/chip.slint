@@ -27,7 +27,7 @@ export component Chip inherits Rectangle {
         height: 34px;
         // The desktop chip: a 34 px tile, 9 % white at rest, and when selected the
         // solid text colour with dark text (never the accent).
-        border-radius: 17px;
+        border-radius: 10px;
         background: root.selected
             ? (touch.pressed ? Palette.text-primary.with-alpha(0.85) : Palette.text-primary)
             : Palette.text-primary.with-alpha(root.state == ComponentState.pressed || touch.pressed ? 0.15 : 0.09);
