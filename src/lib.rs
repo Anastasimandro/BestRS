@@ -109,7 +109,8 @@ mod backdrop;
 mod backend;
 mod bidi;
 mod cache;
-#[cfg(not(target_os = "android"))]
+// Android uses only the clip lookup and the looping player (android/cover_clip.rs).
+#[cfg_attr(target_os = "android", allow(dead_code))]
 mod canvas;
 #[cfg(not(target_os = "android"))]
 mod deeplink;
@@ -165,7 +166,7 @@ mod turnstile;
 mod ui;
 #[cfg(not(target_os = "android"))]
 mod update;
-#[cfg(not(target_os = "android"))]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 mod video;
 mod webmusic;
 #[cfg(not(target_os = "android"))]

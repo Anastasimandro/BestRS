@@ -1602,6 +1602,11 @@ fn android_main(app: slint::android::AndroidApp) {
         // emits only changes, never a call per frame (02 §4).
         let mut media_publisher = ytm_rs::android::media::Publisher::new();
         let media_started = std::time::Instant::now();
+        // The animated cover of the song on Now Playing (Settings › Playback), and the
+        // latest frame of it. Started only while the setting is on and Now Playing is
+        // open; dropped when either stops or the song changes.
+        let mut cover_clip: Option<ytm_rs::android::cover_clip::CoverClip> = None;
+        let mut cover_frame: Option<slint::Image> = None;
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
             #[cfg(debug_assertions)]
             {
@@ -1681,6 +1686,42 @@ fn android_main(app: slint::android::AndroidApp) {
                 // overlay is open (the sheet lives there) and something changed, so a long
                 // queue is never remade 30 times a second behind a closed overlay.
                 publish_player(&window, &controller, &images, now_state.get(), queue_state.get());
+                {
+                    let view = controller.playback();
+                    let wanted = settings_store.borrow().animated_covers
+                        && now_state.get()
+                        && view.has_queue
+                        && !view.track_id.is_empty();
+                    if !wanted || cover_clip.as_ref().is_some_and(|c| c.id() != view.track_id) {
+                        cover_clip = None;
+                        cover_frame = None;
+                    }
+                    if wanted && cover_clip.is_none() {
+                        let track = ytm_rs::android::cover_clip::track_for_lookup(
+                            &view.track_id,
+                            &view.title,
+                            &view.artist,
+                            &view.album,
+                        );
+                        // Capped: the decoder's cost goes with the frame's size.
+                        let side = ytm_rs::android::images::dp(340).min(600);
+                        cover_clip = Some(ytm_rs::android::cover_clip::CoverClip::start(track, side));
+                    }
+                    if let Some(clip) = cover_clip.as_mut() {
+                        if let Some(frame) = clip.poll(media_started.elapsed().as_secs_f64(), view.playing) {
+                            cover_frame = Some(slint::Image::from_rgba8(
+                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                                    &frame.bytes,
+                                    frame.width,
+                                    frame.height,
+                                ),
+                            ));
+                        }
+                    }
+                    if let Some(image) = &cover_frame {
+                        window.global::<Player>().set_cover(image.clone());
+                    }
+                }
                 if now_state.get() && (changed || artwork_ready) {
                     publish_player_queue(&window, &controller, &images);
                 }

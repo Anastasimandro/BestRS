@@ -47,6 +47,9 @@ pub struct Settings {
     pub skip_silence: bool,
     pub hide_explicit: bool,
     pub show_podcasts: bool,
+    /// Animated covers on Now Playing, when Apple Music has a clip. Off by default: it
+    /// sends each song's title and artist to Apple Music.
+    pub animated_covers: bool,
     pub high_quality_audio: bool,
     pub download_wifi_only: bool,
     pub download_liked: bool,
@@ -64,6 +67,7 @@ impl Default for Settings {
             skip_silence: false,
             hide_explicit: false,
             show_podcasts: true,
+            animated_covers: false,
             high_quality_audio: false,
             download_wifi_only: true,
             download_liked: false,
@@ -132,25 +136,33 @@ pub enum Toggle {
     SkipSilence,
     HideExplicit,
     ShowPodcasts,
+    AnimatedCovers,
     HighQualityAudio,
     DownloadWifiOnly,
     DownloadLiked,
 }
 
 impl Toggle {
-    /// Every toggle, in page order: Playback (five), Quality (one), Downloads (two).
-    pub const ALL: [Toggle; 8] = [
+    /// Every toggle, in page order: Playback (six), Quality (one), Downloads (two).
+    pub const ALL: [Toggle; 9] = [
         Toggle::Autoplay,
         Toggle::Gapless,
         Toggle::SkipSilence,
         Toggle::HideExplicit,
         Toggle::ShowPodcasts,
+        Toggle::AnimatedCovers,
         Toggle::HighQualityAudio,
         Toggle::DownloadWifiOnly,
         Toggle::DownloadLiked,
     ];
-    pub const PLAYBACK: [Toggle; 5] =
-        [Toggle::Autoplay, Toggle::Gapless, Toggle::SkipSilence, Toggle::HideExplicit, Toggle::ShowPodcasts];
+    pub const PLAYBACK: [Toggle; 6] = [
+        Toggle::Autoplay,
+        Toggle::Gapless,
+        Toggle::SkipSilence,
+        Toggle::HideExplicit,
+        Toggle::ShowPodcasts,
+        Toggle::AnimatedCovers,
+    ];
     pub const QUALITY: [Toggle; 1] = [Toggle::HighQualityAudio];
     pub const DOWNLOADS: [Toggle; 2] = [Toggle::DownloadWifiOnly, Toggle::DownloadLiked];
 
@@ -172,6 +184,7 @@ impl Toggle {
             Toggle::SkipSilence => settings.skip_silence,
             Toggle::HideExplicit => settings.hide_explicit,
             Toggle::ShowPodcasts => settings.show_podcasts,
+            Toggle::AnimatedCovers => settings.animated_covers,
             Toggle::HighQualityAudio => settings.high_quality_audio,
             Toggle::DownloadWifiOnly => settings.download_wifi_only,
             Toggle::DownloadLiked => settings.download_liked,
@@ -187,6 +200,7 @@ impl Toggle {
             Toggle::SkipSilence => settings.skip_silence = on,
             Toggle::HideExplicit => settings.hide_explicit = on,
             Toggle::ShowPodcasts => settings.show_podcasts = on,
+            Toggle::AnimatedCovers => settings.animated_covers = on,
             Toggle::HighQualityAudio => settings.high_quality_audio = on,
             Toggle::DownloadWifiOnly => settings.download_wifi_only = on,
             Toggle::DownloadLiked => settings.download_liked = on,
@@ -201,6 +215,7 @@ impl Toggle {
             Toggle::SkipSilence => crate::tr!("android-settings-skip-silence"),
             Toggle::HideExplicit => crate::tr!("android-settings-hide-explicit"),
             Toggle::ShowPodcasts => crate::tr!("android-settings-show-podcasts"),
+            Toggle::AnimatedCovers => crate::tr!("settings-animated-covers"),
             Toggle::HighQualityAudio => crate::tr!("android-settings-high-quality"),
             Toggle::DownloadWifiOnly => crate::tr!("android-settings-download-wifi"),
             Toggle::DownloadLiked => crate::tr!("android-settings-download-liked"),
@@ -215,6 +230,7 @@ impl Toggle {
             Toggle::SkipSilence => crate::tr!("android-settings-skip-silence-desc"),
             Toggle::HideExplicit => crate::tr!("android-settings-hide-explicit-desc"),
             Toggle::ShowPodcasts => crate::tr!("android-settings-show-podcasts-desc"),
+            Toggle::AnimatedCovers => crate::tr!("settings-animated-covers-desc"),
             Toggle::HighQualityAudio => crate::tr!("android-settings-high-quality-desc"),
             Toggle::DownloadWifiOnly => crate::tr!("android-settings-download-wifi-desc"),
             Toggle::DownloadLiked => crate::tr!("android-settings-download-liked-desc"),
@@ -477,7 +493,7 @@ mod tests {
             Toggle::PLAYBACK.iter().chain(&Toggle::QUALITY).chain(&Toggle::DOWNLOADS).copied().collect();
         assert_eq!(sections, Toggle::ALL.to_vec(), "no toggle is left out of a section and none repeats");
         let s = Settings::default();
-        assert_eq!(toggle_views(&Toggle::PLAYBACK, &s).len(), 5);
+        assert_eq!(toggle_views(&Toggle::PLAYBACK, &s).len(), 6);
         assert_eq!(toggle_views(&Toggle::QUALITY, &s).len(), 1);
         assert_eq!(toggle_views(&Toggle::DOWNLOADS, &s).len(), 2);
     }

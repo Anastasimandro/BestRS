@@ -9,6 +9,9 @@
 //! holds the shell's navigation state (09) and the `Req`/`Resp` bridge with Home (11);
 //! `images` is the artwork pipeline and the precomputed blur (11).
 
+/// Animated covers (the desktop's `canvas` and `video::Loop`, reused): the clip for the song
+/// on Now Playing, decoded frame by frame into plain RGBA for the cdylib to hand to Slint.
+pub mod cover_clip;
 pub mod diagnostics;
 pub mod keystore;
 pub mod platform;

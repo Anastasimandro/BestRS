@@ -39,6 +39,11 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 # comes over JNI (plan 04, locale.rs).
 localzone = "0.3.1"
 log = "0.4.34"
+# Search normalization of typed-lookalike letters (canvas.rs, ui/find.rs, transfer).
+unicode-normalization = "0.1.26"
+# H.264, decoded on the CPU: music videos on the desktop, and the animated covers' clips on
+# both (video.rs). Built from source (the NDK's clang on Android); faster with nasm installed.
+openh264 = "0.8"
 # TLS is per target (the two target sections below): the desktop uses the system stack,
 # Android builds on rustls with ring. `system-proxy` stays off everywhere: the proxy is
 # the app's own (proxy.rs), and Android has no system proxy to read anyway (task 07).
@@ -80,8 +85,6 @@ raw-window-handle = "0.6"
 # The desktop TLS stack (SChannel, Secure Transport, OpenSSL). Android takes rustls
 # with ring instead, in the target section below.
 reqwest = { version = "0.12", default-features = false, features = ["default-tls"] }
-# Music videos: YouTube's H.264, decoded on the CPU. Built from source; faster with nasm installed.
-openh264 = "0.8"
 # Sign-in windows (login.rs).
 tao = "0.37.1"
 wry = "0.57.0"
@@ -102,8 +105,6 @@ skrifa = "0.44.0"
 memmap2 = "0.9.11"
 # Cutting the tray menu's song line between letters a reader sees as one (tray.rs).
 unicode-segmentation = "1.13.3"
-# Search normalization of typed-lookalike letters (canvas.rs, ui/find.rs, transfer).
-unicode-normalization = "0.1.26"
 # Node.js for yt-dlp, fetched when a song first needs it (node.rs): the binary out of
 # nodejs.org's .zip (Windows) or .tar.xz (macOS, Linux). Android runs no downloaded
 # binaries (W^X), and node.rs is not in its graph.
