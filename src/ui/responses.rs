@@ -165,7 +165,7 @@ impl App {
         }
     }
 
-    fn on_resp(&mut self, r: Resp, now: f64) {
+    pub(super) fn on_resp(&mut self, r: Resp, now: f64) {
         match r {
             Resp::Home(page) => self.on_home(page),
             Resp::HomeMore(page) => {

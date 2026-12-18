@@ -8,6 +8,7 @@ mod actions;
 mod arrive;
 mod bar_swipe;
 mod collections;
+mod demo;
 mod colorpick;
 mod comments;
 mod dev;
@@ -1629,6 +1630,7 @@ impl eframe::App for App {
         }
         self.sync_look();
         self.pump(ctx, now);
+        self.demo(ctx.cumulative_pass_nr());
         self.sync_sleep();
         self.sync_staged();
         // A sorted playlist that loads again in a while, for its new order.
