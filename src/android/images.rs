@@ -11,7 +11,24 @@
 //! asks the backend's runtime for the rest, exactly as `src/images.rs` does on the
 //! desktop. The UI is repainted when `take_dirty` says a picture arrived.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use image::imageops::FilterType;
+
+/// The screen's density in tenths (3.0 → 30), written once the window exists. Covers are
+/// requested and decoded at the pixels they are drawn at, not at their size in dp: a
+/// 152 dp card on a 3× phone needs ~456 px, and 144 looked soft.
+static DENSITY_TENTHS: AtomicU32 = AtomicU32::new(30);
+
+/// Records the window's scale factor for [`dp`].
+pub fn set_density(scale: f32) {
+    DENSITY_TENTHS.store((scale.clamp(1.0, 4.0) * 10.0).round() as u32, Ordering::Relaxed);
+}
+
+/// `len` device-independent pixels as physical pixels, at least 1 and at most 1280.
+pub fn dp(len: u32) -> u32 {
+    (len * DENSITY_TENTHS.load(Ordering::Relaxed)).div_ceil(10).clamp(1, 1280)
+}
 
 /// A decoded picture, ready for `slint::Image::from_rgba8`: straight RGBA8, row-major.
 #[derive(Clone, Debug, PartialEq)]

@@ -307,7 +307,7 @@ fn card_view(card: &Card) -> HomeCardView {
     HomeCardView {
         title: card.title.clone(),
         subtitle: card.subtitle.clone(),
-        thumb: artwork_url(&card.thumbs, 240),
+        thumb: artwork_url(&card.thumbs, crate::android::images::dp(152)),
         page: page_ref(&card.target),
     }
 }
@@ -318,7 +318,7 @@ fn row_view(track: &Track) -> HomeRowView {
         title: track.title.clone(),
         artist: track.artist_line(),
         duration: duration_label(track.duration),
-        thumb: artwork_url(&track.thumbs, 96),
+        thumb: artwork_url(&track.thumbs, crate::android::images::dp(48)),
     }
 }
 
@@ -1101,7 +1101,7 @@ pub(crate) fn search_results_view(page: &SearchResults) -> SearchResultsView {
         None => page.tracks.first().map(|track| HomeCardView {
             title: track.title.clone(),
             subtitle: format!("{} • {}", crate::tr!("ui-song"), track.artist_line()),
-            thumb: artwork_url(&track.thumbs, 240),
+            thumb: artwork_url(&track.thumbs, crate::android::images::dp(96)),
             // A song result plays (tasks 18-22), it does not open a page.
             page: None,
         }),
@@ -1200,7 +1200,7 @@ pub(crate) fn collection_view(c: &Collection) -> CollectionPageView {
         kind_label: kind_label.to_owned(),
         title: c.title.clone(),
         subtitle: c.byline(),
-        artwork: artwork_url(&c.thumbs, 320),
+        artwork: artwork_url(&c.thumbs, crate::android::images::dp(228)),
         description: c.description.clone().filter(|d| !d.trim().is_empty()),
         save_id,
         saved: false,
@@ -1317,7 +1317,7 @@ pub struct ArtistPageView {
 pub(crate) fn artist_view(a: &ArtistPage) -> ArtistPageView {
     ArtistPageView {
         name: a.name.clone(),
-        banner: artwork_url(&a.banner, 720),
+        banner: artwork_url(&a.banner, crate::android::images::dp(412)),
         subscribers: a.subscribers.map(|n| crate::tr!("android-artist-subscribers", count = compact_count(n))).unwrap_or_default(),
         description: a.description.clone().filter(|d| !d.trim().is_empty()),
         channel_id: a.channel_id.clone(),

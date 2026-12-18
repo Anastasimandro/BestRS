@@ -396,7 +396,11 @@ fn android_main(app: slint::android::AndroidApp) {
     }
 
     let window = match MainWindow::new() {
-        Ok(window) => window,
+        Ok(window) => {
+            // Covers are fetched and decoded at the pixels they are drawn at.
+            ytm_rs::android::images::set_density(slint::ComponentHandle::window(&window).scale_factor());
+            window
+        }
         Err(error) => {
             log::error!("could not create the Slint window: {error}");
             return;
@@ -1983,8 +1987,8 @@ fn publish_player(
     p.set_queue_open(queue_open && now_open && view.has_queue);
     let mut cache = HashMap::new();
     let url = view.artwork.as_deref();
-    p.set_artwork(cached_artwork(&mut cache, images, url, 96));
-    p.set_cover(cached_artwork(&mut cache, images, url, 640));
+    p.set_artwork(cached_artwork(&mut cache, images, url, ytm_rs::android::images::dp(48)));
+    p.set_cover(cached_artwork(&mut cache, images, url, ytm_rs::android::images::dp(340)));
     p.set_background(cached_artwork(&mut cache, images, url, 0));
     let duration = view.duration_ms;
     let seek = if duration == 0 { 0.0 } else { (view.position_ms as f32 / duration as f32).clamp(0.0, 1.0) };
@@ -2013,7 +2017,7 @@ fn publish_player_queue(
         .map(|item| QueueItem {
             title: item.title.as_str().into(),
             artist: item.artist.as_str().into(),
-            artwork: cached_artwork(&mut cache, images, item.artwork.as_deref(), 96),
+            artwork: cached_artwork(&mut cache, images, item.artwork.as_deref(), ytm_rs::android::images::dp(48)),
             current: item.current,
         })
         .collect();
@@ -2111,7 +2115,7 @@ fn build_shelves(
                     .map(|card| ShelfItem {
                         title: card.title.as_str().into(),
                         subtitle: card.subtitle.as_str().into(),
-                        artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), 144),
+                        artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), ytm_rs::android::images::dp(152)),
                     })
                     .collect();
                 HomeShelf {
@@ -2128,7 +2132,7 @@ fn build_shelves(
                         title: row.title.as_str().into(),
                         artist: row.artist.as_str().into(),
                         duration: row.duration.as_str().into(),
-                        artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), 48),
+                        artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), ytm_rs::android::images::dp(48)),
                     })
                     .collect();
                 HomeShelf {
@@ -2158,7 +2162,7 @@ fn publish_explore(
         .map(|card| ShelfItem {
             title: card.title.as_str().into(),
             subtitle: card.subtitle.as_str().into(),
-            artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), 144),
+            artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), ytm_rs::android::images::dp(152)),
         })
         .collect();
     let top: Vec<RowItem> = view
@@ -2168,7 +2172,7 @@ fn publish_explore(
             title: row.title.as_str().into(),
             artist: row.artist.as_str().into(),
             duration: row.duration.as_str().into(),
-            artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), 48),
+            artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), ytm_rs::android::images::dp(48)),
         })
         .collect();
     let charts: Vec<ShelfItem> = view
@@ -2177,7 +2181,7 @@ fn publish_explore(
         .map(|card| ShelfItem {
             title: card.title.as_str().into(),
             subtitle: card.subtitle.as_str().into(),
-            artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), 144),
+            artwork: cached_artwork(&mut cache, images, card.thumb.as_deref(), ytm_rs::android::images::dp(152)),
         })
         .collect();
     let groups: Vec<MoodGroup> = view
@@ -2242,7 +2246,7 @@ fn row_item(
         title: row.title.as_str().into(),
         artist: row.artist.as_str().into(),
         duration: row.duration.as_str().into(),
-        artwork: cached_artwork(cache, images, row.thumb.as_deref(), 48),
+        artwork: cached_artwork(cache, images, row.thumb.as_deref(), ytm_rs::android::images::dp(48)),
     }
 }
 
@@ -2251,7 +2255,7 @@ fn card_items(
     images: &ytm_rs::android::images::ImagePipeline,
     cache: &mut HashMap<(Option<String>, u32), slint::Image>,
 ) -> Vec<ShelfItem> {
-    cards.iter().map(|card| card_item(card, images, cache, 144)).collect()
+    cards.iter().map(|card| card_item(card, images, cache, ytm_rs::android::images::dp(152))).collect()
 }
 
 fn row_items(
@@ -2296,7 +2300,7 @@ fn publish_search(
     search.set_hits(ModelRc::new(VecModel::from(card_items(&view.hits, images, &mut cache))));
 
     let top: Vec<ShelfItem> =
-        view.results.top.iter().map(|card| card_item(card, images, &mut cache, 144)).collect();
+        view.results.top.iter().map(|card| card_item(card, images, &mut cache, ytm_rs::android::images::dp(96))).collect();
     search.set_top_items(ModelRc::new(VecModel::from(top)));
     search.set_songs(ModelRc::new(VecModel::from(row_items(&view.results.songs, images, &mut cache))));
     search.set_albums(ModelRc::new(VecModel::from(card_items(&view.results.albums, images, &mut cache))));
@@ -2347,7 +2351,7 @@ fn publish_collection(
     collection.set_kind_label(view.kind_label.into());
     collection.set_title(view.title.into());
     collection.set_subtitle(view.subtitle.into());
-    collection.set_artwork(single_artwork(images, view.artwork.as_deref(), 320));
+    collection.set_artwork(single_artwork(images, view.artwork.as_deref(), ytm_rs::android::images::dp(228)));
     collection.set_description(view.description.unwrap_or_default().into());
     collection.set_more(view.more);
     collection.set_can_save(view.can_save);
@@ -2373,7 +2377,7 @@ fn publish_artist(
     artist.set_loading(view.loading);
     artist.set_error(view.error.unwrap_or_default().into());
     artist.set_name(view.name.into());
-    artist.set_banner(single_artwork(images, view.banner.as_deref(), 720));
+    artist.set_banner(single_artwork(images, view.banner.as_deref(), ytm_rs::android::images::dp(412)));
     artist.set_subscribers(view.subscribers.into());
     artist.set_description(view.description.unwrap_or_default().into());
     artist.set_can_subscribe(view.can_subscribe);
@@ -2461,11 +2465,11 @@ fn publish_library(
         .map(|pair| {
             let left = &pair[0];
             let right = pair.get(1);
-            let left_artwork = cached_artwork(&mut cache, images, left.thumb.as_deref(), 168);
+            let left_artwork = cached_artwork(&mut cache, images, left.thumb.as_deref(), ytm_rs::android::images::dp(168));
             let right_title: SharedString = right.map(|card| card.title.as_str().into()).unwrap_or_default();
             let right_subtitle: SharedString = right.map(|card| card.subtitle.as_str().into()).unwrap_or_default();
             let right_artwork = right
-                .map(|card| cached_artwork(&mut cache, images, card.thumb.as_deref(), 168))
+                .map(|card| cached_artwork(&mut cache, images, card.thumb.as_deref(), ytm_rs::android::images::dp(168)))
                 .unwrap_or_default();
             LibGridRow {
                 left_title: left.title.as_str().into(),
@@ -2525,7 +2529,7 @@ fn publish_list(
             title: row.title.as_str().into(),
             artist: row.artist.as_str().into(),
             duration: row.duration.as_str().into(),
-            artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), 48),
+            artwork: cached_artwork(&mut cache, images, row.thumb.as_deref(), ytm_rs::android::images::dp(48)),
         })
         .collect();
     let home = window.global::<Home>();

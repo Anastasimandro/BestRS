@@ -417,7 +417,7 @@ impl Playback {
             title: current.map_or_else(String::new, |t| t.title.clone()),
             artist: current.map_or_else(String::new, |t| t.artist_line()),
             album: current.and_then(|t| t.album.as_ref()).map_or_else(String::new, |a| a.name.clone()),
-            artwork: current.and_then(|t| crate::model::pick(&t.thumbs, 640).map(|url| crate::model::sized(url, 640))),
+            artwork: current.and_then(|t| crate::model::pick(&t.thumbs, 1024).map(|url| crate::model::sized(url, 1024))),
             playing: false,
             position_ms,
             duration_ms: self.duration_ms,
@@ -444,7 +444,7 @@ impl Playback {
             .map(|(i, t)| QueueItemView {
                 title: t.title.clone(),
                 artist: t.artist_line(),
-                artwork: crate::model::pick(&t.thumbs, 96).map(|url| crate::model::sized(url, 96)),
+                artwork: crate::model::pick(&t.thumbs, crate::android::images::dp(48)).map(|url| crate::model::sized(url, crate::android::images::dp(48))),
                 current: Some(i) == current,
             })
             .collect()
