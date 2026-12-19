@@ -328,6 +328,20 @@ fn artwork_url(thumbs: &[Thumb], px: u32) -> Option<String> {
     crate::model::pick(thumbs, px).map(|url| crate::model::sized(url, px))
 }
 
+/// A queue entry from a list row: the row's id, title, artist line, length and thumbnail.
+fn row_track(row: &HomeRowView) -> Track {
+    let seconds = row.duration.split(':').try_fold(0u32, |acc, part| part.trim().parse::<u32>().ok().map(|n| acc * 60 + n));
+    Track {
+        id: row.id.clone(),
+        title: row.title.clone(),
+        artists: if row.artist.is_empty() { Vec::new() } else { vec![crate::model::Link { name: row.artist.clone(), id: None }] },
+        duration: seconds.filter(|s| *s > 0),
+        thumbs: row.thumb.iter().map(|url| Thumb { url: url.clone(), width: 544, height: 544 }).collect(),
+        ..Track::default()
+    }
+}
+
+
 /// `4:05`, or `1:02:03` for a long mix. Empty when YouTube has not said yet.
 fn duration_label(seconds: Option<u32>) -> String {
     let Some(seconds) = seconds else { return String::new() };
@@ -3541,6 +3555,82 @@ impl Controller {
     pub fn library_demo_error(&self) {
         self.library.borrow_mut().demo_error();
         self.changed.set(true);
+    }
+
+    /// Plays a list of rows as the queue, starting at the tapped one: what a song tap on
+    /// Home, Explore, Search, an album or an artist page does. The rows carry the id, the
+    /// title, the artist line and the length, which is all a queue entry needs; the
+    /// backend resolves the stream when the song starts.
+    pub fn play_rows(&self, rows: &[HomeRowView], start: usize) {
+        let Some(tapped) = rows.get(start) else { return };
+        let tapped_id = tapped.id.clone();
+        let tracks: Vec<Track> = rows.iter().filter(|r| !r.id.is_empty()).map(row_track).collect();
+        let Some(at) = tracks.iter().position(|t| t.id == tapped_id) else { return };
+        log::info!("playback: row tapped, queue of {} from {at} ({tapped_id})", tracks.len());
+        let reqs = self.playback.borrow_mut().play_tracks(tracks, at);
+        self.run(reqs);
+        self.changed.set(true);
+    }
+
+    /// A song of Home shelf `shelf` was tapped.
+    pub fn play_home_row(&self, shelf: usize, row: usize) {
+        let rows = match self.feed.borrow().view.shelves.get(shelf).map(|s| s.section.clone()) {
+            Some(HomeSection::Songs(rows)) => rows,
+            _ => return,
+        };
+        self.play_rows(&rows, row);
+    }
+
+    /// A row of the full-screen song list (the stress list).
+    pub fn play_list_row(&self, row: usize) {
+        let rows = self.list.borrow().clone();
+        self.play_rows(&rows, row);
+    }
+
+    /// A top song of Explore was tapped.
+    pub fn play_explore_row(&self, row: usize) {
+        let rows = self.explore.borrow().view.top.clone();
+        self.play_rows(&rows, row);
+    }
+
+    /// A song of the mood page's shelf `shelf` was tapped.
+    pub fn play_mood_row(&self, shelf: usize, row: usize) {
+        let rows = match self.mood.borrow().view.shelves.get(shelf).map(|s| s.section.clone()) {
+            Some(HomeSection::Songs(rows)) => rows,
+            _ => return,
+        };
+        self.play_rows(&rows, row);
+    }
+
+    /// A Search result row: `kind` 0 songs, 1 videos, 2 episodes.
+    pub fn play_search_row(&self, kind: usize, row: usize) {
+        let rows = {
+            let search = self.search.borrow();
+            match kind {
+                0 => search.results.songs.clone(),
+                1 => search.results.videos.clone(),
+                _ => search.results.episodes.clone(),
+            }
+        };
+        self.play_rows(&rows, row);
+    }
+
+    /// A song of the album/playlist page on screen.
+    pub fn play_collection_row(&self, row: usize) {
+        let rows = self.collection.borrow().view.rows.clone();
+        self.play_rows(&rows, row);
+    }
+
+    /// A top song of the artist page on screen.
+    pub fn play_artist_row(&self, row: usize) {
+        let rows = self.artist.borrow().view.rows.clone();
+        self.play_rows(&rows, row);
+    }
+
+    /// A Library row (not Downloads, which plays its files).
+    pub fn play_library_row(&self, row: usize) {
+        let rows = self.library.borrow().shown_rows.clone();
+        self.play_rows(&rows, row);
     }
 
     /// The `(PageRef, title)` a Home shelf card opens.

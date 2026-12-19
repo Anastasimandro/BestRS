@@ -777,12 +777,14 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
-        window.global::<Explore>().on_song_clicked(|row| {
-            log::info!("android controller: explore song {row} tapped; playback is task 18");
-        });
-        window.global::<Explore>().on_mood_song_clicked(|shelf, row| {
-            log::info!("android controller: mood shelf {shelf} song {row} tapped; playback is task 18");
-        });
+        {
+            let controller = controller.clone();
+            window.global::<Explore>().on_song_clicked(move |row| controller.play_explore_row(row.max(0) as usize));
+        }
+        {
+            let controller = controller.clone();
+            window.global::<Explore>().on_mood_song_clicked(move |shelf, row| controller.play_mood_row(shelf.max(0) as usize, row.max(0) as usize));
+        }
         // Task 14: Search. The box's text restarts the debounce in Rust; submitting (Enter
         // or a picked suggestion) sends the query; clearing returns to the recents; the
         // delete button removes a past search from the account's history. The result taps
@@ -892,15 +894,18 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
-        window.global::<Search>().on_song_clicked(|row| {
-            log::info!("android controller: search song {row} tapped; playback is task 18");
-        });
-        window.global::<Search>().on_video_clicked(|row| {
-            log::info!("android controller: search video {row} tapped; playback is task 18");
-        });
-        window.global::<Search>().on_episode_clicked(|row| {
-            log::info!("android controller: search episode {row} tapped; playback is task 18");
-        });
+        {
+            let controller = controller.clone();
+            window.global::<Search>().on_song_clicked(move |row| controller.play_search_row(0, row.max(0) as usize));
+        }
+        {
+            let controller = controller.clone();
+            window.global::<Search>().on_video_clicked(move |row| controller.play_search_row(1, row.max(0) as usize));
+        }
+        {
+            let controller = controller.clone();
+            window.global::<Search>().on_episode_clicked(move |row| controller.play_search_row(2, row.max(0) as usize));
+        }
         // Task 15: a Home shelf card opens its album/playlist/artist page; a song plays
         // (tasks 18-22), so it is logged until then.
         {
@@ -911,9 +916,14 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
-        window.global::<Home>().on_row_clicked(|row| {
-            log::info!("android controller: row {row} tapped; playback is task 18");
-        });
+        {
+            let controller = controller.clone();
+            window.global::<Home>().on_row_clicked(move |row| controller.play_list_row(row.max(0) as usize));
+        }
+        {
+            let controller = controller.clone();
+            window.global::<Home>().on_shelf_row_clicked(move |shelf, row| controller.play_home_row(shelf.max(0) as usize, row.max(0) as usize));
+        }
 
         // Task 15: the album/playlist page. Play/Shuffle ask the backend for the collection's
         // songs (the resolver is task 18, so it logs the queue); Save toggles it in the
@@ -970,9 +980,10 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
-        window.global::<Collection>().on_song_clicked(|row| {
-            log::info!("android controller: collection song {row} tapped; playback is task 18");
-        });
+        {
+            let controller = controller.clone();
+            window.global::<Collection>().on_song_clicked(move |row| controller.play_collection_row(row.max(0) as usize));
+        }
         {
             let controller = controller.clone();
             window.global::<Collection>().on_scrolled(move |y| {
@@ -1012,9 +1023,10 @@ fn android_main(app: slint::android::AndroidApp) {
                 }
             });
         }
-        window.global::<Artist>().on_song_clicked(|row| {
-            log::info!("android controller: artist top song {row} tapped; playback is task 18");
-        });
+        {
+            let controller = controller.clone();
+            window.global::<Artist>().on_song_clicked(move |row| controller.play_artist_row(row.max(0) as usize));
+        }
         {
             let (controller, images, weak, nav) = (controller.clone(), images.clone(), window.as_weak(), nav.clone());
             window.global::<Artist>().on_album_clicked(move |item| {
@@ -1113,7 +1125,7 @@ fn android_main(app: slint::android::AndroidApp) {
                     // Task 24: a Downloads row plays its file, so it works offline.
                     controller.play_download(row.max(0) as usize);
                 } else {
-                    log::info!("android controller: library song {row} tapped; playback is task 18");
+                    controller.play_library_row(row.max(0) as usize);
                 }
             });
         }

@@ -55,6 +55,7 @@ export global Home {
     callback retry();
     callback shelf-item-clicked(int, int);
     callback row-clicked(int);
+    callback shelf-row-clicked(int, int);
     callback open-stress();
     // Task 12: pull-to-refresh restarts the feed; reaching the end asks for the next
     // page. Both are answered by the controller (src/android/controller.rs).
@@ -230,7 +231,7 @@ export component HomePage inherits Rectangle {
                         artwork: row.artwork;
                         menu-label: Home.menu-label;
                         clicked => {
-                            Home.row-clicked(j);
+                            Home.shelf-row-clicked(i, j);
                         }
                     }
                 }
