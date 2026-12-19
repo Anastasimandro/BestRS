@@ -321,6 +321,13 @@ pub fn audio_self_check(audio: &AudioHandle) {
 
 // --- Anonymous stream self-check (task 18a) ---
 
+/// Whether this launch should play the task 06 test tone: only when
+/// `files/audio-self-check` exists (`adb shell run-as io.bestrs touch files/audio-self-check`).
+#[cfg(debug_assertions)]
+pub fn audio_self_check_requested() -> bool {
+    data_dir().join("audio-self-check").exists()
+}
+
 /// Whether the next launch should prove anonymous playback (task 18a) instead of playing
 /// the task 06 tone. `adb shell run-as io.bestrs touch files/stream-self-check` asks for
 /// it, once: the marker is removed when the check starts. Debug builds only.

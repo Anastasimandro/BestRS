@@ -268,7 +268,9 @@ fn android_main(app: slint::android::AndroidApp) {
         log::info!("potoken self-check: asked for by files/potoken-self-check; skipping the task 06 tone");
     }
     #[cfg(debug_assertions)]
-    if !stream_self_check && !jsc_self_check && !potoken_self_check && !signed_stream_self_check {
+    if ytm_rs::android::platform::audio_self_check_requested()
+        && !stream_self_check
+        && !jsc_self_check && !potoken_self_check && !signed_stream_self_check {
         ytm_rs::android::platform::audio_self_check(&audio);
     }
     #[cfg(debug_assertions)]
